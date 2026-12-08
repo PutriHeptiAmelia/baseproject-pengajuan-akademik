@@ -22,12 +22,13 @@ use Illuminate\Support\Carbon;
  * @property string $role
  * @property string|null $phone
  * @property int|null $dosen_pa_id
+ * @property int|null $program_studi_id
  * @property Carbon|null $email_verified_at
  * @property string|null $remember_token
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['name', 'email', 'password', 'nomor_induk', 'role', 'phone', 'dosen_pa_id'])]
+#[Fillable(['name', 'email', 'password', 'nomor_induk', 'role', 'phone', 'dosen_pa_id', 'program_studi_id'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements MustVerifyEmail
 {
@@ -68,6 +69,14 @@ class User extends Authenticatable implements MustVerifyEmail
     public function dosenPa(): BelongsTo
     {
         return $this->belongsTo(User::class, 'dosen_pa_id');
+    }
+
+    /**
+     * @return BelongsTo<ProgramStudi, $this>
+     */
+    public function programStudi(): BelongsTo
+    {
+        return $this->belongsTo(ProgramStudi::class, 'program_studi_id');
     }
 
     /**

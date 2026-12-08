@@ -1,0 +1,25 @@
+PATCH TINDAKAN VERIFIKASI DOSEN PA
+
+1. Ekstrak ZIP patch ke DIREKTORI UTAMA proyek Laravel (folder yang berisi file artisan).
+2. Pilih Replace/Timpa jika Windows meminta konfirmasi file. Patch ini hanya berisi source dan test yang berubah.
+3. JANGAN menimpa atau menghapus .env, database, vendor, node_modules, storage/app, atau file upload pengguna.
+4. Buka terminal VS Code di direktori proyek lalu jalankan:
+
+   php artisan optimize:clear
+
+5. Restart server frontend. Pada terminal pertama:
+
+   npm run dev
+
+6. Pada terminal kedua, jalankan server Laravel:
+
+   php artisan serve
+
+   Jika server Laravel sudah berjalan, cukup hentikan dengan Ctrl+C lalu jalankan kembali.
+7. Buka localhost:8000, logout lalu login kembali menggunakan akun Dosen PA yang ditugaskan kepada mahasiswa tersebut.
+8. Buka menu Pengajuan, klik Detail. Panel TINDAKAN DIPERLUKAN seharusnya tampil tepat di bawah kartu Progres Pengajuan apabila status sedang menunggu verifikasi Dosen PA.
+9. Periksa data dan lampiran, pilih Setujui / Minta Revisi / Tolak, isi catatan jika meminta revisi atau menolak, kemudian klik Konfirmasi Keputusan.
+
+Jika panel tidak tersedia, halaman detail akan menampilkan alasan. Periksa apakah role akun adalah dosen_pa, mahasiswa benar-benar terhubung ke akun Dosen PA tersebut, dan status pengajuan masih tahap verifikasi Dosen PA.
+
+Jangan menjalankan migrate:fresh, migrate:refresh, atau db:seed pada database yang sudah berisi data operasional.

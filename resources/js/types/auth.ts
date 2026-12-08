@@ -1,4 +1,4 @@
-export type UserRole = 'mahasiswa' | 'dosen_pa' | 'kaprodi' | 'admin';
+export type UserRole = 'mahasiswa' | 'dosen_pa' | 'kaprodi' | 'staf_akademik' | 'admin';
 
 export type User = {
     id: number;
@@ -9,6 +9,7 @@ export type User = {
     role: UserRole;
     phone: string | null;
     dosen_pa_id: number | null;
+    program_studi_id: number | null;
     email_verified_at: string | null;
     created_at: string;
     updated_at: string;

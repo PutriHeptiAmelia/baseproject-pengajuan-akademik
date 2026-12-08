@@ -50,6 +50,20 @@ class ProfileController extends Controller
     {
         $user = $request->user();
 
+        // Academic requests, approvals and status histories are institutional
+        // records. Never delete a user row that is referenced by those records
+        // or is assigned as an advisor to other students.
+        $hasAcademicReferences = $user->pengajuan()->exists()
+            || $user->persetujuan()->exists()
+            || $user->riwayatStatus()->exists()
+            || $user->mahasiswaBimbingan()->exists();
+
+        if ($hasAcademicReferences) {
+            return back()->withErrors([
+                'account' => 'Akun ini memiliki riwayat pengajuan, verifikasi, atau mahasiswa bimbingan. Untuk menjaga arsip akademik, akun tidak dapat dihapus sendiri. Hubungi administrator untuk proses penonaktifan akun.',
+            ]);
+        }
+
         Auth::logout();
 
         $user->delete();

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Pengajuan;
 use App\Models\User;
+use App\Support\PengajuanWorkflow;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -13,163 +14,112 @@ class DashboardController extends Controller
     public function __invoke(Request $request): Response
     {
         $user = $request->user();
-        $role = $user->role ?? 'mahasiswa';
+        $role = $user->role;
+        $statusIdMap = PengajuanWorkflow::idMap();
+        $id = fn (string $code): ?int => $statusIdMap[$code] ?? null;
+        $ids = fn (array $codes): array => collect($codes)->map(fn ($code) => $id($code))->filter()->values()->all();
 
         if ($role === 'mahasiswa') {
-            $baseQuery = Pengajuan::query()->where('user_id', $user->id);
-
+            $base = Pengajuan::query()->where('user_id', $user->id);
             $stats = [
-                'total' => (clone $baseQuery)->count(),
-                'menunggu' => (clone $baseQuery)->whereIn('status_pengajuan_id', [1, 3, 4, 5])->count(),
-                'selesai' => (clone $baseQuery)->where('status_pengajuan_id', 6)->count(),
-                'revisi' => (clone $baseQuery)->whereIn('status_pengajuan_id', [2, 7])->count(),
+                'total' => (clone $base)->count(),
+                'menunggu' => (clone $base)->whereIn('status_pengajuan_id', $ids(['diajukan', 'diverifikasi_pa', 'disetujui_kaprodi', 'diproses_staff']))->count(),
+                'selesai' => (clone $base)->where('status_pengajuan_id', $id('selesai'))->count(),
+                'revisi' => (clone $base)->whereIn('status_pengajuan_id', $ids(['revisi', 'ditolak']))->count(),
             ];
 
-            $recentPengajuans = (clone $baseQuery)
-                ->with(['pemohon', 'jenisLayanan', 'status'])
-                ->latest()
-                ->take(5)
-                ->get();
-
-            $dosenPa = $user->dosenPa;
-
             return Inertia::render('dashboard', [
-                'role' => 'mahasiswa',
+                'role' => $role,
                 'stats' => $stats,
-                'recentPengajuans' => $recentPengajuans,
+                'recentPengajuans' => (clone $base)->with(['pemohon:id,name,nomor_induk', 'jenisLayanan:id,nama,kode', 'status:id,kode,nama,urutan'])
+                    ->latest('tanggal_pengajuan')->take(5)->get(),
                 'extra' => [
-                    'dosenPa' => $dosenPa ? [
-                        'name' => $dosenPa->name,
-                        'nip' => $dosenPa->nomor_induk,
-                        'email' => $dosenPa->email,
+                    'dosenPa' => $user->dosenPa ? [
+                        'name' => $user->dosenPa->name,
+                        'nip' => $user->dosenPa->nomor_induk,
+                        'email' => $user->dosenPa->email,
                     ] : null,
                 ],
             ]);
         }
 
         if ($role === 'dosen_pa') {
-            $bimbinganQuery = Pengajuan::query()->whereHas('pemohon', fn ($q) => $q->where('dosen_pa_id', $user->id));
-
-            $antreanVerifikasiCount = (clone $bimbinganQuery)->where('status_pengajuan_id', 1)->count();
-            $totalBimbinganMahasiswa = User::where('dosen_pa_id', $user->id)->count();
-            $sudahDiverifikasiCount = (clone $bimbinganQuery)->where('status_pengajuan_id', '!=', 1)->count();
-
-            // Antrean berkas yang butuh verifikasi Dosen PA diprioritaskan
-            $antreanPengajuans = (clone $bimbinganQuery)
-                ->where('status_pengajuan_id', 1)
-                ->with(['pemohon', 'jenisLayanan', 'status', 'dokumen'])
-                ->latest()
-                ->take(6)
-                ->get();
-
-            if ($antreanPengajuans->isEmpty()) {
-                $antreanPengajuans = (clone $bimbinganQuery)
-                    ->with(['pemohon', 'jenisLayanan', 'status'])
-                    ->latest()
-                    ->take(5)
-                    ->get();
+            $base = Pengajuan::query();
+            if ($user->program_studi_id !== null) {
+                $base->whereHas('pemohon', fn ($query) => $query
+                    ->where('dosen_pa_id', $user->id)
+                    ->where('program_studi_id', $user->program_studi_id));
+            } else {
+                $base->whereRaw('1 = 0');
+            }
+            $queue = (clone $base)->where('status_pengajuan_id', $id('diajukan'));
+            $assignedStudents = User::query()->where('role', 'mahasiswa')->where('dosen_pa_id', $user->id);
+            if ($user->program_studi_id !== null) {
+                $assignedStudents->where('program_studi_id', $user->program_studi_id);
+            } else {
+                $assignedStudents->whereRaw('1 = 0');
             }
 
-            $mahasiswaBimbinganList = User::where('dosen_pa_id', $user->id)
-                ->select(['id', 'name', 'nomor_induk', 'email'])
-                ->take(5)
-                ->get();
-
             return Inertia::render('dashboard', [
-                'role' => 'dosen_pa',
+                'role' => $role,
+                'programScopeConfigured' => $user->program_studi_id !== null,
                 'stats' => [
-                    'antrean' => $antreanVerifikasiCount,
-                    'totalMahasiswa' => $totalBimbinganMahasiswa,
-                    'diverifikasi' => $sudahDiverifikasiCount,
-                    'totalPengajuan' => (clone $bimbinganQuery)->count(),
+                    'antrean' => (clone $queue)->count(),
+                    'totalMahasiswa' => (clone $assignedStudents)->count(),
+                    'diverifikasi' => (clone $base)->whereIn('status_pengajuan_id', $ids(['diverifikasi_pa', 'disetujui_kaprodi', 'diproses_staff', 'selesai']))->count(),
+                    'totalPengajuan' => (clone $base)->count(),
                 ],
-                'recentPengajuans' => $antreanPengajuans,
+                'recentPengajuans' => (clone $queue)->with(['pemohon:id,name,email,nomor_induk', 'jenisLayanan:id,nama,kode', 'status:id,kode,nama,urutan', 'dokumen'])
+                    ->latest('tanggal_pengajuan')->take(6)->get(),
                 'extra' => [
-                    'antreanCount' => $antreanVerifikasiCount,
-                    'mahasiswaBimbingan' => $mahasiswaBimbinganList,
+                    'antreanCount' => (clone $queue)->count(),
+                    'mahasiswaBimbingan' => (clone $assignedStudents)
+                        ->select(['id', 'name', 'nomor_induk', 'email'])->orderBy('name')->take(5)->get(),
                 ],
             ]);
         }
 
         if ($role === 'kaprodi') {
-            $baseQuery = Pengajuan::query();
-
-            // Status 3: Menunggu Persetujuan Kaprodi
-            $antreanKaprodiCount = (clone $baseQuery)->where('status_pengajuan_id', 3)->count();
-            $totalPengajuanProdi = (clone $baseQuery)->count();
-            $disetujuiCount = (clone $baseQuery)->whereIn('status_pengajuan_id', [4, 5, 6])->count();
-            $ditolakCount = (clone $baseQuery)->where('status_pengajuan_id', 7)->count();
-
-            // Prioritaskan pengajuan yang sedang menunggu persetujuan Kaprodi (status 3)
-            $antreanPengajuans = (clone $baseQuery)
-                ->where('status_pengajuan_id', 3)
-                ->with(['pemohon', 'jenisLayanan', 'status', 'dokumen'])
-                ->latest()
-                ->take(6)
-                ->get();
-
-            if ($antreanPengajuans->isEmpty()) {
-                $antreanPengajuans = (clone $baseQuery)
-                    ->with(['pemohon', 'jenisLayanan', 'status'])
-                    ->latest()
-                    ->take(5)
-                    ->get();
+            $base = Pengajuan::query();
+            if ($user->program_studi_id) {
+                $base->whereHas('pemohon', fn ($query) => $query->where('program_studi_id', $user->program_studi_id));
+            } else {
+                // Fail closed until the Kaprodi account is mapped to a study program.
+                $base->whereRaw('1 = 0');
             }
+            $queue = (clone $base)->where('status_pengajuan_id', $id('diverifikasi_pa'));
 
             return Inertia::render('dashboard', [
-                'role' => 'kaprodi',
+                'role' => $role,
+                'programScopeConfigured' => $user->program_studi_id !== null,
                 'stats' => [
-                    'antrean' => $antreanKaprodiCount,
-                    'totalProdi' => $totalPengajuanProdi,
-                    'disetujui' => $disetujuiCount,
-                    'ditolak' => $ditolakCount,
+                    'antrean' => (clone $queue)->count(),
+                    'totalProdi' => (clone $base)->count(),
+                    'disetujui' => (clone $base)->whereIn('status_pengajuan_id', $ids(['disetujui_kaprodi', 'diproses_staff', 'selesai']))->count(),
+                    'ditolak' => (clone $base)->where('status_pengajuan_id', $id('ditolak'))->count(),
                 ],
-                'recentPengajuans' => $antreanPengajuans,
-                'extra' => [
-                    'antreanCount' => $antreanKaprodiCount,
-                ],
+                'recentPengajuans' => (clone $queue)->with(['pemohon:id,name,email,nomor_induk', 'jenisLayanan:id,nama,kode', 'status:id,kode,nama,urutan', 'dokumen'])
+                    ->latest('tanggal_pengajuan')->take(6)->get(),
+                'extra' => ['antreanCount' => (clone $queue)->count()],
             ]);
         }
 
-        // Role 'admin' -> Staff Administrasi Akademik
-        $baseQuery = Pengajuan::query();
+        abort_unless(in_array($role, ['staf_akademik', 'admin'], true), 403);
 
-        // Status 4: Menunggu Pemrosesan Staff Akademik
-        // Status 5: Sedang Diproses Staff Akademik
-        // Status 6: Selesai
-        $antreanStaffCount = (clone $baseQuery)->where('status_pengajuan_id', 4)->count();
-        $sedangProsesCount = (clone $baseQuery)->where('status_pengajuan_id', 5)->count();
-        $selesaiCount = (clone $baseQuery)->where('status_pengajuan_id', 6)->count();
-        $totalPengajuan = (clone $baseQuery)->count();
-
-        // Antrean untuk staff: yang berstatus 4 & 5
-        $antreanPengajuans = (clone $baseQuery)
-            ->whereIn('status_pengajuan_id', [4, 5])
-            ->with(['pemohon', 'jenisLayanan', 'status', 'dokumen'])
-            ->latest()
-            ->take(6)
-            ->get();
-
-        if ($antreanPengajuans->isEmpty()) {
-            $antreanPengajuans = (clone $baseQuery)
-                ->with(['pemohon', 'jenisLayanan', 'status'])
-                ->latest()
-                ->take(5)
-                ->get();
-        }
+        $base = Pengajuan::query();
+        $queue = (clone $base)->whereIn('status_pengajuan_id', $ids(['disetujui_kaprodi', 'diproses_staff']));
 
         return Inertia::render('dashboard', [
-            'role' => 'admin',
+            'role' => $role,
             'stats' => [
-                'antrean' => $antreanStaffCount,
-                'sedangProses' => $sedangProsesCount,
-                'selesai' => $selesaiCount,
-                'total' => $totalPengajuan,
+                'antrean' => (clone $base)->where('status_pengajuan_id', $id('disetujui_kaprodi'))->count(),
+                'sedangProses' => (clone $base)->where('status_pengajuan_id', $id('diproses_staff'))->count(),
+                'selesai' => (clone $base)->where('status_pengajuan_id', $id('selesai'))->count(),
+                'total' => (clone $base)->count(),
             ],
-            'recentPengajuans' => $antreanPengajuans,
-            'extra' => [
-                'antreanCount' => $antreanStaffCount,
-            ],
+            'recentPengajuans' => (clone $queue)->with(['pemohon:id,name,email,nomor_induk', 'jenisLayanan:id,nama,kode', 'status:id,kode,nama,urutan', 'dokumen'])
+                ->latest('tanggal_pengajuan')->take(6)->get(),
+            'extra' => ['antreanCount' => (clone $base)->where('status_pengajuan_id', $id('disetujui_kaprodi'))->count()],
         ]);
     }
 }

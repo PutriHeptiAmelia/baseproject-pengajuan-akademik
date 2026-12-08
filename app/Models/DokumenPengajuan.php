@@ -17,6 +17,7 @@ class DokumenPengajuan extends Model
         'path_file',
         'tipe_file',
         'ukuran_file',
+        'kategori',
     ];
 
     /**

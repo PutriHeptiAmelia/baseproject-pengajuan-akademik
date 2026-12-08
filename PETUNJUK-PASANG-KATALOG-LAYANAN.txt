@@ -1,0 +1,37 @@
+PATCH FORMULIR DAN KATALOG LAYANAN AKADEMIK
+
+Isi patch:
+1. resources/views/pengajuan/create.blade.php
+   - Mengganti dropdown yang minim konteks dengan kartu pilihan layanan.
+   - Menambahkan pencarian kategori secara langsung (JavaScript).
+   - Menampilkan deskripsi, kode, jumlah layanan, dan pilihan terpilih.
+   - Tetap mengirim field jenis_layanan_id yang sama ke controller Laravel.
+   - Validasi server di PengajuanController tidak perlu diubah.
+
+2. database/migrations/2026_12_08_143000_expand_jenis_layanan_catalog.php
+   - Menambahkan 16 kategori layanan umum ke tabel jenis_layanan.
+   - Aman untuk database existing: menggunakan insertOrIgnore dan tidak mengubah
+     layanan lama atau status aktif/nonaktif yang sudah diatur administrator.
+   - Down migration tidak menghapus baris katalog agar tidak merusak pengajuan
+     yang sudah memakai layanan tersebut.
+
+CARA MEMASANG:
+1. Backup database PostgreSQL pengajuan_akademik terlebih dahulu.
+2. Ekstrak isi ZIP ke folder utama project Laravel (folder yang berisi artisan).
+   Pilih Replace untuk resources/views/pengajuan/create.blade.php.
+3. Jalankan dari terminal project:
+
+   php artisan migrate
+   php artisan optimize:clear
+
+4. Restart Laravel server (Ctrl+C, lalu php artisan serve).
+5. Buka /pengajuan/create dan refresh paksa dengan Ctrl+F5.
+
+CATATAN:
+- Jangan jalankan migrate:fresh atau migrate:refresh.
+- Tidak perlu menjalankan db:seed untuk memasukkan 16 kategori tambahan ini.
+- Form tetap memerlukan minimal 1 dokumen PDF/JPG/PNG (maks. 5 file, 5 MB/file)
+  sesuai validasi controller yang saat ini ada.
+- Kategori di dalam patch adalah katalog umum. Nama layanan, kewenangan,
+  persyaratan dokumen, biaya, dan alur khusus harus ditetapkan/ditinjau universitas.
+  Penambahan kategori tidak otomatis mengatur persyaratan khusus per kategori.

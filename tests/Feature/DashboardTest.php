@@ -19,5 +19,22 @@ test('dashboard receives the role of the authenticated user', function () {
 
     $this->actingAs($user)
         ->get('/dashboard')
-        ->assertInertia(fn ($page) => $page->where('role', 'kaprodi'));
+        ->assertInertia(fn ($page) => $page
+            ->where('role', 'kaprodi')
+            ->where('programScopeConfigured', false)
+            ->where('stats.totalProdi', 0));
+});
+
+
+test('dosen PA tanpa program studi tidak mendapat antrean lintas prodi', function () {
+    $dosen = User::factory()->dosenPa()->create();
+
+    $this->actingAs($dosen)
+        ->get('/dashboard')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('role', 'dosen_pa')
+            ->where('programScopeConfigured', false)
+            ->where('stats.antrean', 0)
+            ->where('stats.totalMahasiswa', 0));
 });

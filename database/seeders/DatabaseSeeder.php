@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\DokumenPengajuan;
 use App\Models\JenisLayanan;
 use App\Models\Pengajuan;
 use App\Models\Persetujuan;
@@ -14,6 +13,13 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        // Never execute demo or catalog seed operations in production. The
+        // workflow states and optional catalog additions are installed by
+        // migrations; real user/prodi records must be provisioned separately.
+        if (app()->isProduction()) {
+            return;
+        }
+
         // 1. Seed Status Pengajuan
         $statusList = [
             ['kode' => 'diajukan', 'nama' => 'Menunggu Verifikasi Dosen PA', 'urutan' => 1],
@@ -57,6 +63,9 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
+        // Demo accounts and example requests are only for local development.
+        // Production accounts must be provisioned through the university's identity process.
+
         // 3. Seed Users
         $this->call([
             UserSeeder::class,
@@ -66,7 +75,7 @@ class DatabaseSeeder extends Seeder
         $mahasiswa = User::where('role', 'mahasiswa')->first();
         $dosenPa = User::where('role', 'dosen_pa')->first();
         $kaprodi = User::where('role', 'kaprodi')->first();
-        $staff = User::where('role', 'admin')->first();
+        $staff = User::whereIn('role', ['staf_akademik', 'admin'])->first();
 
         $statusDiajukan = StatusPengajuan::where('kode', 'diajukan')->first();
         $statusKaprodi = StatusPengajuan::where('kode', 'diverifikasi_pa')->first();
@@ -90,16 +99,6 @@ class DatabaseSeeder extends Seeder
                 ]
             );
 
-            DokumenPengajuan::updateOrCreate(
-                ['pengajuan_id' => $p1->id],
-                [
-                    'nama_file' => 'KTM_dan_KRS_Semester_Berjalan.pdf',
-                    'path_file' => 'dokumen/PJN-2026-000001/ktm_krs.pdf',
-                    'tipe_file' => 'application/pdf',
-                    'ukuran_file' => 254800,
-                ]
-            );
-
             // 2. Antrean Persetujuan Kaprodi
             if ($statusKaprodi && $layananSkl) {
                 $p2 = Pengajuan::updateOrCreate(
@@ -110,16 +109,6 @@ class DatabaseSeeder extends Seeder
                         'status_pengajuan_id' => $statusKaprodi->id,
                         'keterangan' => 'Permohonan penerbitan Surat Keterangan Lulus (SKL) untuk kelengkapan administrasi beasiswa pascasarjana.',
                         'tanggal_pengajuan' => now()->subDays(2),
-                    ]
-                );
-
-                DokumenPengajuan::updateOrCreate(
-                    ['pengajuan_id' => $p2->id],
-                    [
-                        'nama_file' => 'Berita_Acara_Ujian_Skripsi_Telah_Disahkan.pdf',
-                        'path_file' => 'dokumen/PJN-2026-000002/berita_acara.pdf',
-                        'tipe_file' => 'application/pdf',
-                        'ukuran_file' => 312000,
                     ]
                 );
 
@@ -146,16 +135,6 @@ class DatabaseSeeder extends Seeder
                         'status_pengajuan_id' => $statusStaff->id,
                         'keterangan' => 'Permohonan cuti akademik semester genap tahun akademik 2026/2027 karena urusan kedinasan/kesehatan.',
                         'tanggal_pengajuan' => now()->subDays(4),
-                    ]
-                );
-
-                DokumenPengajuan::updateOrCreate(
-                    ['pengajuan_id' => $p3->id],
-                    [
-                        'nama_file' => 'Surat_Keterangan_Dokter_dan_Persetujuan_Orang_Tua.pdf',
-                        'path_file' => 'dokumen/PJN-2026-000003/surat_cuti.pdf',
-                        'tipe_file' => 'application/pdf',
-                        'ukuran_file' => 198400,
                     ]
                 );
 
@@ -195,16 +174,6 @@ class DatabaseSeeder extends Seeder
                         'keterangan' => 'Permohonan surat aktif kuliah untuk kelengkapan berkas BPJS Kesehatan keluarga.',
                         'tanggal_pengajuan' => now()->subDays(7),
                         'tanggal_selesai' => now()->subDays(5),
-                    ]
-                );
-
-                DokumenPengajuan::updateOrCreate(
-                    ['pengajuan_id' => $p4->id],
-                    [
-                        'nama_file' => 'Bukti_Pembayaran_UKT_Terbaru.pdf',
-                        'path_file' => 'dokumen/PJN-2026-000004/bukti_ukt.pdf',
-                        'tipe_file' => 'application/pdf',
-                        'ukuran_file' => 142000,
                     ]
                 );
 

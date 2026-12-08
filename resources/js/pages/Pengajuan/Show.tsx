@@ -1,638 +1,435 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     ArrowLeft,
-    Calendar,
-    Check,
+    ArrowRight,
     CheckCircle2,
-    Clock,
-    Copy,
+    Check,
     Download,
-    Eye,
-    FileCheck,
+    FileCheck2,
     FileText,
     GraduationCap,
-    Printer,
-    Shield,
+    History,
+    Info,
+    LoaderCircle,
+    LockKeyhole,
     ShieldCheck,
-    Sparkles,
-    User,
-    UserCheck,
-    X,
+    UserRound,
+    RotateCcw,
     XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
-import AppLogoIcon from '@/components/app-logo-icon';
+import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
-import type { BreadcrumbItem, DokumenPengajuan, PengajuanItem } from '@/types';
+import type { BreadcrumbItem, PengajuanItem } from '@/types';
 
 interface Props {
     pengajuan: PengajuanItem;
+    permissions: {
+        canReview: boolean;
+        canProcess: boolean;
+        canComplete: boolean;
+        canResubmit: boolean;
+        isStaff: boolean;
+        isReviewer: boolean;
+        reviewMessage: string | null;
+        reviewRole: 'dosen_pa' | 'kaprodi' | string;
+    };
+    workflow: { statusCode: string | null };
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Pengajuan',
-        href: '/pengajuan',
-    },
-    {
-        title: 'Detail Pengajuan',
-        href: '#',
-    },
+    { title: 'Pengajuan', href: '/pengajuan' },
+    { title: 'Detail Pengajuan', href: '#' },
 ];
 
-export default function Show({ pengajuan }: Props) {
-    const { auth } = usePage().props;
-    const userRole = (auth as any)?.user?.role ?? 'mahasiswa';
-    const [selectedDoc, setSelectedDoc] = useState<DokumenPengajuan | null>(null);
-    const [isDownloaded, setIsDownloaded] = useState(false);
-    const [copiedNpm, setCopiedNpm] = useState(false);
+const workflowSteps = [
+    { code: 'diajukan', title: 'Diajukan', owner: 'Mahasiswa' },
+    { code: 'diverifikasi_pa', title: 'Verifikasi Dosen PA', owner: 'Dosen PA' },
+    { code: 'disetujui_kaprodi', title: 'Persetujuan Kaprodi', owner: 'Kaprodi' },
+    { code: 'diproses_staff', title: 'Pemrosesan', owner: 'Staf Akademik' },
+    { code: 'selesai', title: 'Selesai', owner: 'Staf Akademik' },
+];
 
-    // Nilai NPM Mahasiswa dari database atau fallback default
-    const studentNpm = pengajuan.pemohon?.nomor_induk ?? pengajuan.pemohon?.nim ?? '2415061079';
+const statusTone: Record<string, string> = {
+    diajukan: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    diverifikasi_pa: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    disetujui_kaprodi: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+    diproses_staff: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    selesai: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    revisi: 'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300',
+    ditolak: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+};
 
-    const handleCopyNpm = () => {
-        navigator.clipboard.writeText(studentNpm);
-        setCopiedNpm(true);
-        setTimeout(() => setCopiedNpm(false), 2000);
+function formatDate(value?: string | null, withTime = false): string {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return new Intl.DateTimeFormat('id-ID', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+        ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+    }).format(date);
+}
+
+function formatSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export default function Show({ pengajuan, permissions, workflow }: Props) {
+    const reviewForm = useForm({ keputusan: 'setuju', catatan: '' });
+    const completeForm = useForm<{ dokumen_hasil: File | null; catatan: string }>({
+        dokumen_hasil: null,
+        catatan: '',
+    });
+    const resubmitForm = useForm<{ keterangan: string; dokumen: File[] }>({
+        keterangan: pengajuan.keterangan ?? '',
+        dokumen: [],
+    });
+
+    const currentCode = workflow.statusCode ?? pengajuan.status?.kode ?? 'diajukan';
+    // Status means the last completed checkpoint / next pending work.
+    // Example: after Dosen PA approves (diverifikasi_pa), Kaprodi is the
+    // active stage—not Dosen PA again.
+    const progress = useMemo(() => {
+        const stageByStatus: Record<string, number> = {
+            diajukan: 0,
+            diverifikasi_pa: 2,
+            disetujui_kaprodi: 3,
+            diproses_staff: 3,
+            selesai: 4,
+        };
+
+        if (currentCode === 'revisi' || currentCode === 'ditolak') return null;
+        return stageByStatus[currentCode] ?? 0;
+    }, [currentCode]);
+
+    const documents = pengajuan.dokumen ?? [];
+    const attachments = documents.filter((document) => document.kategori !== 'hasil');
+    const resultDocuments = documents.filter((document) => document.kategori === 'hasil');
+    const studentNpm = pengajuan.pemohon?.nomor_induk ?? '—';
+
+    const submitReview = (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (reviewForm.data.keputusan !== 'setuju' && !reviewForm.data.catatan.trim()) {
+            reviewForm.setError('catatan', 'Catatan wajib diisi untuk permintaan revisi atau penolakan.');
+            return;
+        }
+        reviewForm.clearErrors();
+        reviewForm.post(`/pengajuan/${pengajuan.id}/keputusan`, {
+            preserveScroll: true,
+            onSuccess: () => reviewForm.reset(),
+        });
     };
 
-    const formattedTanggal = pengajuan.tanggal_pengajuan
-        ? new Date(pengajuan.tanggal_pengajuan).toLocaleDateString('id-ID', {
-              day: 'numeric',
-              month: 'long',
-              year: 'numeric',
-          })
-        : pengajuan.created_at
-          ? new Date(pengajuan.created_at).toLocaleDateString('id-ID', {
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-            })
-          : '-';
+    const submitCompletion = (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        completeForm.post(`/pengajuan/${pengajuan.id}/selesai`, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => completeForm.reset(),
+        });
+    };
 
-    // Urutan status stepper
-    const currentOrder = pengajuan.status?.urutan ?? 1;
-
-    const steps = [
-        { title: 'Diajukan Mahasiswa', order: 1, role: 'Mahasiswa' },
-        { title: 'Verifikasi Dosen PA', order: 3, role: 'Dosen PA' },
-        { title: 'Persetujuan Kaprodi', order: 4, role: 'Kaprodi' },
-        { title: 'Penerbitan Dokumen', order: 6, role: 'Staff Akademik' },
-    ];
-
-    const handleDownloadSimulated = (doc: DokumenPengajuan) => {
-        setIsDownloaded(true);
-        const content =
-            `============================================================\n` +
-            `     UNIVERSITAS LAMPUNG - SISTEM INFORMASI AKADEMIK\n` +
-            `         BUKTI LAMPIRAN BERKAS PENGAJUAN RESMI\n` +
-            `============================================================\n\n` +
-            `Nomor Pengajuan : ${pengajuan.nomor_pengajuan}\n` +
-            `Nama Mahasiswa  : ${pengajuan.pemohon?.name ?? '-'}\n` +
-            `NPM             : ${studentNpm}\n` +
-            `Jenis Layanan   : ${pengajuan.jenis_layanan?.nama ?? '-'}\n` +
-            `Status          : ${pengajuan.status?.nama ?? 'Draft'}\n` +
-            `Tanggal Unggah  : ${formattedTanggal}\n` +
-            `Nama Berkas     : ${doc.nama_file}\n` +
-            `Ukuran Berkas   : ${(doc.ukuran_file / 1024).toFixed(1)} KB\n` +
-            `Tipe Berkas     : ${doc.tipe_file ?? 'PDF'}\n\n` +
-            `Keterangan:\n${pengajuan.keterangan || 'Tidak ada catatan tambahan.'}\n\n` +
-            `Status Keabsahan: DIVERIFIKASI SECARA ELEKTRONIK\n` +
-            `Kode Validasi   : UNILA-SIAKAD-${pengajuan.nomor_pengajuan}-${studentNpm}\n` +
-            `Waktu Unduh     : ${new Date().toLocaleString('id-ID')}\n` +
-            `============================================================\n`;
-
-        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Lampiran_${pengajuan.nomor_pengajuan}_${doc.nama_file.replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-
-        setTimeout(() => setIsDownloaded(false), 3000);
+    const submitResubmission = (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        resubmitForm.patch(`/pengajuan/${pengajuan.id}/kirim-ulang`, {
+            forceFormData: true,
+            preserveScroll: true,
+        });
     };
 
     return (
         <>
-            <Head title={`Detail Pengajuan - ${pengajuan.nomor_pengajuan}`} />
-
-            <div className="flex h-full flex-1 flex-col gap-6 p-4 md:p-6 max-w-7xl mx-auto w-full">
-                {/* Header dengan Quick Back & Action */}
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-3.5">
-                        <Button
-                            variant="outline"
-                            size="icon"
-                            asChild
-                            className="click-bounce rounded-2xl border-border/80 shadow-2xs hover:bg-primary/5 hover:text-primary transition-all"
-                        >
-                            <Link href="/pengajuan">
-                                <ArrowLeft className="size-4" />
-                            </Link>
+            <Head title={`Detail ${pengajuan.nomor_pengajuan}`} />
+            <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 p-4 md:p-6">
+                <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3">
+                        <Button variant="outline" size="icon" asChild className="mt-1 shrink-0 rounded-xl">
+                            <Link href="/pengajuan" aria-label="Kembali ke daftar pengajuan"><ArrowLeft className="size-4" /></Link>
                         </Button>
                         <div>
-                            <div className="flex flex-wrap items-center gap-2.5">
-                                <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">
-                                    {pengajuan.nomor_pengajuan}
-                                </h1>
-                                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-600 dark:text-amber-400 shadow-2xs">
-                                    <span className="relative flex size-2">
-                                        <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75"></span>
-                                        <span className="relative inline-flex size-2 rounded-full bg-amber-500"></span>
-                                    </span>
-                                    {pengajuan.status?.nama ?? 'Draft'}
+                            <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Rincian Permohonan</p>
+                                <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${statusTone[currentCode] ?? 'border-border bg-muted text-muted-foreground'}`}>
+                                    {pengajuan.status?.nama ?? 'Status tidak tersedia'}
                                 </span>
                             </div>
-                            <p className="text-xs text-muted-foreground sm:text-sm mt-0.5 flex items-center gap-2">
-                                <span>Permohonan Layanan {pengajuan.jenis_layanan?.nama ?? 'Akademik'}</span>
-                                <span>•</span>
-                                <span className="font-mono text-primary font-medium">NPM: {studentNpm}</span>
-                            </p>
+                            <h1 className="mt-1 break-all text-2xl font-bold tracking-tight sm:text-3xl">{pengajuan.nomor_pengajuan}</h1>
+                            <p className="mt-1 text-sm text-muted-foreground">{pengajuan.jenis_layanan?.nama ?? 'Layanan akademik'}</p>
                         </div>
                     </div>
+                </header>
 
-                    <div className="flex items-center gap-2.5">
-                        <Button variant="outline" size="sm" asChild className="click-bounce rounded-xl">
-                            <Link href="/pengajuan">
-                                Kembali ke Daftar
-                            </Link>
-                        </Button>
-                        {userRole === 'mahasiswa' && (
-                            <Button asChild size="sm" className="click-bounce rounded-xl shadow-xs shadow-primary/25 bg-primary text-primary-foreground">
-                                <a href="/pengajuan/create">
-                                    + Buat Pengajuan Baru
-                                </a>
-                            </Button>
-                        )}
-                    </div>
-                </div>
-
-                {/* Progress Stepper Visual Card dengan Academic Accent */}
-                <div className="relative overflow-hidden rounded-3xl border border-border bg-card p-6 shadow-xs">
-                    <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-primary via-blue-500 to-indigo-600" />
-                    
-                    <div className="flex items-center justify-between mb-6">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                            <Sparkles className="size-3.5 text-primary" />
-                            Alur Tahapan & Verifikasi Dokumen
-                        </h3>
-                        <span className="text-xs font-semibold text-primary">
-                            Tahap {currentOrder} dari 6
-                        </span>
-                    </div>
-
-                    <div className="relative">
-                        {/* Connecting Line */}
-                        <div className="absolute top-4 left-6 right-6 hidden h-0.5 bg-border sm:block" />
-
-                        <div className="grid grid-cols-1 gap-6 sm:grid-cols-4">
-                            {steps.map((step, idx) => {
-                                const isPassed = currentOrder >= step.order;
-                                const isCurrent = currentOrder === step.order;
-
+                {progress !== null ? (
+                    <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6" aria-label="Progres pengajuan">
+                        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 className="font-semibold">Progres Pengajuan</h2>
+                                <p className="text-xs text-muted-foreground">Setiap tahap akan tercatat pada riwayat aktivitas.</p>
+                            </div>
+                            <span className="text-sm font-semibold text-primary">Tahap {progress + 1} dari {workflowSteps.length}</span>
+                        </div>
+                        <ol className="grid gap-4 sm:grid-cols-5">
+                            {workflowSteps.map((step, index) => {
+                                const done = index <= progress;
+                                const active = index === progress;
                                 return (
-                                    <div key={idx} className="relative z-10 flex sm:flex-col items-center gap-3 sm:text-center group">
-                                        <div
-                                            className={`flex size-10 shrink-0 items-center justify-center rounded-2xl font-bold text-xs transition-all duration-300 shadow-2xs ${
-                                                isPassed
-                                                    ? 'bg-primary text-primary-foreground ring-4 ring-primary/20 shadow-primary/30'
-                                                    : 'bg-muted text-muted-foreground border border-border'
-                                            } ${isCurrent ? 'animate-pulse scale-105 ring-4 ring-primary/30' : ''}`}
-                                        >
-                                            {isPassed ? (
-                                                <CheckCircle2 className="size-5" />
-                                            ) : (
-                                                idx + 1
-                                            )}
+                                    <li key={step.code} className="flex items-start gap-3 sm:block">
+                                        <div className={`flex size-9 shrink-0 items-center justify-center rounded-full border ${done ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-muted text-muted-foreground'}`}>
+                                            {index < progress ? <CheckCircle2 className="size-4" /> : <span className="text-xs font-bold">{index + 1}</span>}
                                         </div>
-                                        <div>
-                                            <div
-                                                className={`text-xs font-bold transition-colors ${
-                                                    isPassed
-                                                        ? 'text-foreground'
-                                                        : 'text-muted-foreground'
-                                                }`}
-                                            >
-                                                {step.title}
-                                            </div>
-                                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                                                {step.role}
-                                            </div>
+                                        <div className="sm:mt-3">
+                                            <p className={`text-sm font-semibold ${active ? 'text-primary' : done ? 'text-foreground' : 'text-muted-foreground'}`}>{step.title}</p>
+                                            <p className="text-xs text-muted-foreground">{step.owner}</p>
                                         </div>
-                                    </div>
+                                    </li>
                                 );
                             })}
-                        </div>
-                    </div>
-                </div>
-
-                {/* Content Grid */}
-                <div className="grid gap-6 md:grid-cols-3">
-                    <div className="space-y-6 md:col-span-2">
-                        {/* Info Card */}
-                        <div className="rounded-3xl border border-border bg-card p-6 shadow-xs relative overflow-hidden">
-                            <h2 className="text-base font-bold text-foreground flex items-center gap-2">
-                                <FileText className="size-4 text-primary" />
-                                Informasi Pengajuan Layanan
-                            </h2>
-                            <dl className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
-                                <div className="rounded-2xl border border-border/70 bg-muted/20 p-4 transition-all duration-200 hover:bg-muted/40 hover:border-primary/20">
-                                    <dt className="text-xs font-semibold text-muted-foreground">
-                                        Jenis Layanan Akademik
-                                    </dt>
-                                    <dd className="mt-1.5 text-sm font-bold text-foreground">
-                                        {pengajuan.jenis_layanan?.nama ?? '-'}
-                                    </dd>
-                                </div>
-                                <div className="rounded-2xl border border-border/70 bg-muted/20 p-4 transition-all duration-200 hover:bg-muted/40 hover:border-primary/20">
-                                    <dt className="text-xs font-semibold text-muted-foreground">
-                                        Tanggal Diajukan
-                                    </dt>
-                                    <dd className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-foreground">
-                                        <Calendar className="size-4 text-primary" />
-                                        {formattedTanggal}
-                                    </dd>
-                                </div>
-                                <div className="sm:col-span-2 rounded-2xl border border-border/70 bg-muted/20 p-4 transition-all duration-200 hover:bg-muted/40 hover:border-primary/20">
-                                    <dt className="text-xs font-semibold text-muted-foreground">
-                                        Keterangan / Keperluan
-                                    </dt>
-                                    <dd className="mt-2 text-sm text-foreground leading-relaxed">
-                                        {pengajuan.keterangan || (
-                                            <span className="italic text-muted-foreground">
-                                                Tidak ada keterangan tambahan yang dicantumkan.
-                                            </span>
-                                        )}
-                                    </dd>
-                                </div>
-                            </dl>
-                        </div>
-
-                        {/* Dokumen Lampiran Card dengan Tombol Lihat Interaktif */}
-                        <div className="rounded-3xl border border-border bg-card p-6 shadow-xs">
-                            <div className="flex items-center justify-between">
-                                <div>
-                                    <h2 className="text-base font-bold text-foreground flex items-center gap-2">
-                                        <FileCheck className="size-4 text-primary" />
-                                        Dokumen Lampiran Berkas
-                                    </h2>
-                                    <p className="text-xs text-muted-foreground mt-0.5">
-                                        Klik pada dokumen atau tombol lihat untuk membuka pratinjau surat resmi
-                                    </p>
-                                </div>
-                                <span className="text-xs font-bold px-3 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 shadow-2xs">
-                                    {pengajuan.dokumen?.length ?? 0} Berkas Terlampir
-                                </span>
+                        </ol>
+                    </section>
+                ) : (
+                    <section className={`rounded-2xl border p-4 ${currentCode === 'revisi' ? 'border-orange-500/30 bg-orange-500/5' : 'border-rose-500/30 bg-rose-500/5'}`}>
+                        <div className="flex items-start gap-3">
+                            <Info className="mt-0.5 size-5 shrink-0 text-current" />
+                            <div>
+                                <h2 className="font-semibold">{currentCode === 'revisi' ? 'Pengajuan memerlukan perbaikan' : 'Pengajuan ditolak'}</h2>
+                                <p className="mt-1 text-sm text-muted-foreground">Periksa catatan verifikator pada bagian riwayat, kemudian tindak lanjuti sesuai instruksi.</p>
                             </div>
-
-                            {pengajuan.dokumen && pengajuan.dokumen.length > 0 ? (
-                                <ul className="mt-5 space-y-3">
-                                    {pengajuan.dokumen.map((doc) => (
-                                        <li
-                                            key={doc.id}
-                                            onClick={() => setSelectedDoc(doc)}
-                                            className="group flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl border border-border/80 bg-card hover:bg-primary/5 hover:border-primary/30 transition-all duration-200 cursor-pointer shadow-2xs hover:shadow-xs hover:-translate-y-0.5 active:scale-[0.99]"
-                                        >
-                                            <div className="flex items-center gap-3.5">
-                                                <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-all duration-200 shadow-2xs">
-                                                    <FileText className="size-6" />
-                                                </div>
-                                                <div>
-                                                    <span className="text-sm font-bold text-foreground block group-hover:text-primary transition-colors">
-                                                        {doc.nama_file}
-                                                    </span>
-                                                    <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
-                                                        <span className="font-mono">{(doc.ukuran_file / 1024).toFixed(1)} KB</span>
-                                                        <span>•</span>
-                                                        <span className="uppercase font-semibold px-1.5 py-0.2 rounded bg-muted text-[10px] text-foreground">
-                                                            {doc.tipe_file?.replace('application/', '') ?? 'PDF'}
-                                                        </span>
-                                                        <span>•</span>
-                                                        <span className="text-emerald-600 font-medium flex items-center gap-1">
-                                                            <CheckCircle2 className="size-3" />
-                                                            Tervalidasi
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div className="mt-3 sm:mt-0 flex items-center gap-2">
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setSelectedDoc(doc);
-                                                    }}
-                                                    className="click-bounce font-bold text-primary bg-primary/10 hover:bg-primary hover:text-primary-foreground rounded-xl shadow-2xs transition-all"
-                                                >
-                                                    <Eye className="mr-1.5 size-4" />
-                                                    Lihat Berkas
-                                                </Button>
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        handleDownloadSimulated(doc);
-                                                    }}
-                                                    className="click-bounce rounded-xl text-muted-foreground hover:text-foreground"
-                                                >
-                                                    <Download className="size-4" />
-                                                </Button>
-                                            </div>
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : (
-                                <div className="mt-4 rounded-2xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-                                    <FileText className="mx-auto size-8 text-muted-foreground/60 mb-2" />
-                                    Tidak ada dokumen lampiran yang diunggah pada pengajuan ini.
-                                </div>
-                            )}
                         </div>
+                    </section>
+                )}
 
-                        {/* Riwayat Persetujuan Card */}
-                        <div className="rounded-3xl border border-border bg-card p-6 shadow-xs">
-                            <h2 className="text-base font-bold text-foreground flex items-center gap-2">
-                                <ShieldCheck className="size-4 text-primary" />
-                                Riwayat Persetujuan & Verifikasi
-                            </h2>
-                            {pengajuan.persetujuan && pengajuan.persetujuan.length > 0 ? (
-                                <ul className="mt-5 space-y-3">
-                                    {pengajuan.persetujuan.map((approval) => (
-                                        <li
-                                            key={approval.id}
-                                            className="rounded-2xl border border-border/80 bg-muted/20 p-4 transition-all duration-200 hover:border-primary/30"
-                                        >
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground text-xs font-bold shadow-2xs">
-                                                        {approval.approver?.name?.charAt(0) ?? 'A'}
-                                                    </div>
-                                                    <div>
-                                                        <span className="text-sm font-bold text-foreground block">
-                                                            {approval.approver?.name ?? 'Approver'}
-                                                        </span>
-                                                        <span className="text-[11px] text-muted-foreground">
-                                                            Dosen Pembimbing Akademik / Verifikator
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <span
-                                                    className={`capitalize rounded-full px-3 py-1 text-xs font-bold shadow-2xs ${
-                                                        approval.keputusan === 'setuju'
-                                                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25'
-                                                            : approval.keputusan === 'tolak'
-                                                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25'
-                                                              : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25'
-                                                    }`}
-                                                >
-                                                    {approval.keputusan}
-                                                </span>
-                                            </div>
-                                            {approval.catatan && (
-                                                <div className="mt-3 text-xs text-foreground bg-card p-3.5 rounded-xl border border-border/60 shadow-2xs leading-relaxed">
-                                                    <strong className="text-primary">Catatan Verifikator:</strong> {approval.catatan}
-                                                </div>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : (
-                                <div className="mt-4 rounded-2xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                                    Belum ada catatan persetujuan untuk pengajuan ini. Berkas sedang dalam antrean verifikasi Dosen PA.
+                {permissions.canReview && (
+                    <section id="tindakan-verifikasi" className="scroll-mt-6 rounded-2xl border-2 border-primary/30 bg-primary/5 p-5 shadow-sm sm:p-6">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <div>
+                                <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+                                    <ShieldCheck className="size-3.5" />
+                                    TINDAKAN DIPERLUKAN
                                 </div>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Sidebar Pemohon Card dengan NPM Menonjol */}
-                    <div className="space-y-6">
-                        <div className="interactive-card rounded-3xl border border-border bg-card p-6 shadow-xs relative overflow-hidden">
-                            <div className="absolute top-0 right-0 w-24 h-24 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
-
-                            <h2 className="text-base font-bold text-foreground flex items-center gap-2">
-                                <GraduationCap className="size-4 text-primary" />
-                                Profil Pemohon
-                            </h2>
-                            <div className="mt-5 flex items-center gap-3.5 border-b border-border/80 pb-5">
-                                <div className="flex size-13 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-blue-700 text-white font-black text-lg shadow-xs">
-                                    {pengajuan.pemohon?.name?.charAt(0) ?? 'M'}
-                                </div>
-                                <div>
-                                    <h4 className="font-bold text-foreground text-sm">
-                                        {pengajuan.pemohon?.name ?? '-'}
-                                    </h4>
-                                    <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                                        <span className="size-1.5 rounded-full bg-emerald-500"></span>
-                                        Mahasiswa Aktif Terdaftar
-                                    </span>
-                                </div>
+                                <h2 className="mt-3 text-lg font-bold">
+                                    {permissions.reviewRole === 'kaprodi' ? 'Persetujuan Ketua Program Studi' : 'Verifikasi Dosen Pembimbing Akademik'}
+                                </h2>
+                                <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">
+                                    Periksa identitas pemohon, keterangan, dan seluruh lampiran terlebih dahulu. Setelah itu pilih satu keputusan di bawah ini.
+                                </p>
                             </div>
-                            <dl className="mt-5 space-y-4">
-                                {/* NPM Field yang Jelas dan Menonjol */}
-                                <div className="rounded-2xl border border-primary/20 bg-primary/5 p-3.5">
-                                    <dt className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
-                                        <span>NPM (Nomor Pokok Mahasiswa)</span>
-                                        <button
-                                            type="button"
-                                            onClick={handleCopyNpm}
-                                            className="click-bounce text-[11px] text-primary hover:underline flex items-center gap-1 font-medium cursor-pointer"
-                                            title="Salin NPM"
-                                        >
-                                            {copiedNpm ? (
-                                                <>
-                                                    <Check className="size-3 text-emerald-600" />
-                                                    <span className="text-emerald-600">Tersalin</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Copy className="size-3" />
-                                                    <span>Salin</span>
-                                                </>
-                                            )}
-                                        </button>
-                                    </dt>
-                                    <dd className="mt-1 font-mono text-base font-black tracking-wider text-primary">
-                                        {studentNpm}
-                                    </dd>
-                                </div>
-
-                                <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-                                    <dt className="text-xs font-medium text-muted-foreground">
-                                        Email Kampus
-                                    </dt>
-                                    <dd className="mt-0.5 text-xs font-semibold text-foreground truncate">
-                                        {pengajuan.pemohon?.email ?? '-'}
-                                    </dd>
-                                </div>
-
-                                <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-                                    <dt className="text-xs font-medium text-muted-foreground">
-                                        Program Studi & Fakultas
-                                    </dt>
-                                    <dd className="mt-0.5 text-xs font-semibold text-foreground">
-                                        S1 Teknik Informatika — Fakultas Teknik
-                                    </dd>
-                                </div>
-                            </dl>
+                            <span className="inline-flex w-fit items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                                Menunggu tindakan Anda
+                            </span>
                         </div>
-                    </div>
-                </div>
-            </div>
 
-            {/* Modal Dialog Pratinjau Dokumen Lampiran Bergaya Surat Resmi */}
-            <Dialog open={selectedDoc !== null} onOpenChange={(open) => !open && setSelectedDoc(null)}>
-                <DialogContent className="max-w-2xl sm:rounded-3xl p-6 sm:p-8">
-                    {selectedDoc && (
-                        <>
-                            <DialogHeader className="text-left border-b border-border pb-4">
-                                <div className="flex items-center gap-3">
-                                    <div className="flex size-11 items-center justify-center rounded-2xl bg-primary/10 text-primary shadow-2xs">
-                                        <FileCheck className="size-6" />
-                                    </div>
-                                    <div>
-                                        <DialogTitle className="text-lg font-black text-foreground">
-                                            Pratinjau Dokumen Lampiran Resmi
-                                        </DialogTitle>
-                                        <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                                            {selectedDoc.nama_file} • {(selectedDoc.ukuran_file / 1024).toFixed(1)} KB
-                                        </DialogDescription>
-                                    </div>
-                                </div>
-                            </DialogHeader>
-
-                            {/* Lembar Dokumen Pratinjau Bergaya Resmi Kampus */}
-                            <div className="academic-paper mt-3 rounded-2xl border-2 border-slate-300 p-6 sm:p-7 text-slate-800 shadow-md relative">
-                                <div className="academic-watermark">
-                                    UNILA RESMI
-                                </div>
-
-                                {/* KOP Surat Resmi Kampus */}
-                                <div className="relative z-10 border-b-2 border-double border-slate-900 pb-4 text-center">
-                                    <div className="flex items-center justify-center gap-2 mb-1.5">
-                                        <div className="flex size-8 items-center justify-center rounded-xl bg-primary text-white shadow-xs">
-                                            <AppLogoIcon className="size-4" />
-                                        </div>
-                                        <span className="text-[11px] sm:text-xs font-bold tracking-wider text-slate-900 uppercase">
-                                            KEMENTERIAN PENDIDIKAN TINGGI, SAINS, DAN TEKNOLOGI
-                                        </span>
-                                    </div>
-                                    <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                                        UNIVERSITAS LAMPUNG — FAKULTAS TEKNIK
-                                    </h3>
-                                    <p className="text-[11px] text-slate-600 font-medium">
-                                        Sistem Informasi Pengajuan & Administrasi Akademik Terpadu (SIAKAD)
-                                    </p>
-                                </div>
-
-                                {/* Body Dokumen */}
-                                <div className="relative z-10 mt-5 space-y-4 text-xs sm:text-sm">
-                                    <div className="text-center font-bold text-slate-900 tracking-wide uppercase border-b border-slate-200 pb-2">
-                                        LEMBAR VERIFIKASI KEABSAHAN BERKAS ELEKTRONIK
-                                    </div>
-
-                                    <table className="w-full text-xs">
-                                        <tbody>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium w-40">Nomor Pengajuan</td>
-                                                <td className="py-2 font-mono font-bold text-slate-900">: {pengajuan.nomor_pengajuan}</td>
-                                            </tr>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium">Nama Mahasiswa</td>
-                                                <td className="py-2 font-semibold text-slate-900">: {pengajuan.pemohon?.name ?? '-'}</td>
-                                            </tr>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium">NPM (Nomor Induk)</td>
-                                                <td className="py-2 font-mono font-black text-primary text-sm">: {studentNpm}</td>
-                                            </tr>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium">Program Studi</td>
-                                                <td className="py-2 font-semibold text-slate-900">: S1 Teknik Informatika</td>
-                                            </tr>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium">Layanan Diajukan</td>
-                                                <td className="py-2 font-semibold text-slate-900">: {pengajuan.jenis_layanan?.nama ?? '-'}</td>
-                                            </tr>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium">Nama Dokumen</td>
-                                                <td className="py-2 font-semibold text-primary">: {selectedDoc.nama_file}</td>
-                                            </tr>
-                                            <tr className="border-b border-slate-100">
-                                                <td className="py-2 text-slate-500 font-medium">Ukuran & Tipe</td>
-                                                <td className="py-2 font-medium text-slate-700">: {(selectedDoc.ukuran_file / 1024).toFixed(1)} KB ({(selectedDoc.tipe_file ?? 'PDF').toUpperCase()})</td>
-                                            </tr>
-                                            <tr>
-                                                <td className="py-2 text-slate-500 font-medium">Tanggal Registrasi</td>
-                                                <td className="py-2 font-semibold text-slate-900">: {formattedTanggal}</td>
-                                            </tr>
-                                        </tbody>
-                                    </table>
-
-                                    {/* Cap Stempel Digital Resmi */}
-                                    <div className="mt-5 flex items-center justify-between rounded-2xl bg-emerald-50/70 border border-emerald-200/80 p-3.5 shadow-2xs">
-                                        <div className="flex items-center gap-3 text-emerald-800">
-                                            <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-500 text-white shadow-2xs">
-                                                <ShieldCheck className="size-5 shrink-0" />
-                                            </div>
-                                            <div>
-                                                <div className="text-xs font-bold text-slate-900">
-                                                    STATUS: TERVERIFIKASI DIGITAL KAMPUS
-                                                </div>
-                                                <div className="text-[11px] text-slate-600">
-                                                    Keaslian dokumen dijamin dan tersinkronisasi pada database universitas.
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="text-right">
-                                            <span className="inline-block text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 uppercase">
-                                                DIGITAL-SECURE-UNILA
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <DialogFooter className="mt-5 flex flex-col-reverse sm:flex-row items-center justify-between gap-3 border-t border-border pt-4">
-                                <span className="text-xs text-muted-foreground">
-                                    {isDownloaded ? '✓ Berkas berhasil diunduh ke komputer Anda' : 'Format pratinjau dokumen akademik resmi'}
-                                </span>
-                                <div className="flex items-center gap-2 w-full sm:w-auto">
-                                    <DialogClose asChild>
-                                        <Button variant="outline" size="sm" className="click-bounce rounded-xl">
-                                            Tutup
-                                        </Button>
-                                    </DialogClose>
-                                    <Button
-                                        size="sm"
-                                        onClick={() => handleDownloadSimulated(selectedDoc)}
-                                        className="click-bounce rounded-xl shadow-xs shadow-primary/25 bg-primary text-primary-foreground font-semibold"
+                        <form onSubmit={submitReview} className="mt-5 space-y-4">
+                            <fieldset className="space-y-2">
+                                <legend className="text-sm font-semibold">Pilih keputusan</legend>
+                                <div className="grid gap-2 md:grid-cols-3">
+                                    <button
+                                        type="button"
+                                        aria-pressed={reviewForm.data.keputusan === 'setuju'}
+                                        onClick={() => { reviewForm.setData('keputusan', 'setuju'); reviewForm.clearErrors('catatan'); }}
+                                        className={`flex min-h-16 items-center gap-3 rounded-xl border p-3 text-left transition-colors ${reviewForm.data.keputusan === 'setuju' ? 'border-emerald-600 bg-emerald-600/10 ring-2 ring-emerald-600/20' : 'border-border bg-card hover:border-emerald-600/50'}`}
                                     >
-                                        <Download className="mr-1.5 size-4" />
-                                        Unduh Berkas
-                                    </Button>
+                                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600/10 text-emerald-700 dark:text-emerald-300"><Check className="size-5" /></span>
+                                        <span><span className="block text-sm font-bold">Setujui</span><span className="block text-xs text-muted-foreground">{permissions.reviewRole === 'kaprodi' ? 'Teruskan ke staf akademik' : 'Teruskan ke Kaprodi'}</span></span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-pressed={reviewForm.data.keputusan === 'revisi'}
+                                        onClick={() => reviewForm.setData('keputusan', 'revisi')}
+                                        className={`flex min-h-16 items-center gap-3 rounded-xl border p-3 text-left transition-colors ${reviewForm.data.keputusan === 'revisi' ? 'border-orange-600 bg-orange-600/10 ring-2 ring-orange-600/20' : 'border-border bg-card hover:border-orange-600/50'}`}
+                                    >
+                                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-orange-600/10 text-orange-700 dark:text-orange-300"><RotateCcw className="size-5" /></span>
+                                        <span><span className="block text-sm font-bold">Minta Revisi</span><span className="block text-xs text-muted-foreground">Kembalikan kepada mahasiswa</span></span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-pressed={reviewForm.data.keputusan === 'tolak'}
+                                        onClick={() => reviewForm.setData('keputusan', 'tolak')}
+                                        className={`flex min-h-16 items-center gap-3 rounded-xl border p-3 text-left transition-colors ${reviewForm.data.keputusan === 'tolak' ? 'border-rose-600 bg-rose-600/10 ring-2 ring-rose-600/20' : 'border-border bg-card hover:border-rose-600/50'}`}
+                                    >
+                                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-rose-600/10 text-rose-700 dark:text-rose-300"><XCircle className="size-5" /></span>
+                                        <span><span className="block text-sm font-bold">Tolak</span><span className="block text-xs text-muted-foreground">Akhiri proses pengajuan</span></span>
+                                    </button>
                                 </div>
-                            </DialogFooter>
-                        </>
-                    )}
-                </DialogContent>
-            </Dialog>
+                            </fieldset>
+
+                            <div>
+                                <label className="mb-2 block text-sm font-semibold" htmlFor="catatan">
+                                    Catatan verifikator {reviewForm.data.keputusan !== 'setuju' && <span className="text-destructive">(wajib)</span>}
+                                </label>
+                                <textarea
+                                    id="catatan"
+                                    value={reviewForm.data.catatan}
+                                    onChange={(event) => { reviewForm.setData('catatan', event.target.value); if (event.target.value.trim()) reviewForm.clearErrors('catatan'); }}
+                                    required={reviewForm.data.keputusan !== 'setuju'}
+                                    maxLength={3000}
+                                    rows={3}
+                                    className="w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15"
+                                    placeholder={reviewForm.data.keputusan === 'setuju' ? 'Catatan tambahan (opsional), misalnya kelengkapan berkas telah diperiksa.' : 'Jelaskan secara spesifik alasan revisi atau penolakan agar mahasiswa mengetahui tindak lanjutnya.'}
+                                />
+                                <div className="mt-1 flex items-center justify-between gap-3">
+                                    {reviewForm.errors.catatan ? <p className="text-xs text-destructive">{reviewForm.errors.catatan}</p> : <p className="text-xs text-muted-foreground">Maksimal 3.000 karakter.</p>}
+                                    <span className="shrink-0 text-xs text-muted-foreground">{reviewForm.data.catatan.length}/3000</span>
+                                </div>
+                            </div>
+
+                            {reviewForm.errors.keputusan && <p className="text-xs text-destructive">{reviewForm.errors.keputusan}</p>}
+                            <div className="flex flex-col gap-3 border-t border-primary/15 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                                <p className="text-xs leading-5 text-muted-foreground">
+                                    {reviewForm.data.keputusan === 'setuju'
+                                        ? `Setelah disetujui, pengajuan akan masuk ke tahap ${permissions.reviewRole === 'kaprodi' ? 'pemrosesan staf akademik' : 'persetujuan Kaprodi'}.`
+                                        : reviewForm.data.keputusan === 'revisi'
+                                            ? 'Mahasiswa akan menerima status revisi dan wajib memperbaiki pengajuannya.'
+                                            : 'Pengajuan akan berubah menjadi ditolak. Keputusan ini harus disertai alasan.'}
+                                </p>
+                                <Button type="submit" disabled={reviewForm.processing} className="w-full rounded-xl sm:w-auto">
+                                    {reviewForm.processing ? <LoaderCircle className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
+                                    {reviewForm.processing ? 'Menyimpan keputusan...' : 'Konfirmasi Keputusan'}
+                                </Button>
+                            </div>
+                        </form>
+                    </section>
+                )}
+
+                {permissions.isReviewer && !permissions.canReview && (
+                    <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5">
+                        <div className="flex items-start gap-3">
+                            <Info className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" />
+                            <div>
+                                <h2 className="font-semibold">Belum ada tindakan yang dapat dilakukan</h2>
+                                <p className="mt-1 text-sm leading-6 text-muted-foreground">{permissions.reviewMessage ?? 'Pengajuan belum memasuki tahap yang menjadi kewenangan akun Anda.'}</p>
+                            </div>
+                        </div>
+                    </section>
+                )}
+
+                <div className="grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(280px,0.8fr)]">
+                    <div className="space-y-6">
+                        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6">
+                            <div className="flex items-center gap-2">
+                                <FileText className="size-5 text-primary" />
+                                <h2 className="font-semibold">Informasi Pengajuan</h2>
+                            </div>
+                            <dl className="mt-5 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                                <div><dt className="text-xs text-muted-foreground">Nomor Pengajuan</dt><dd className="mt-1 break-all font-mono text-sm font-semibold">{pengajuan.nomor_pengajuan}</dd></div>
+                                <div><dt className="text-xs text-muted-foreground">Tanggal Pengajuan</dt><dd className="mt-1 text-sm font-medium">{formatDate(pengajuan.tanggal_pengajuan ?? pengajuan.created_at)}</dd></div>
+                                <div><dt className="text-xs text-muted-foreground">Jenis Layanan</dt><dd className="mt-1 text-sm font-medium">{pengajuan.jenis_layanan?.nama ?? '—'}</dd></div>
+                                <div><dt className="text-xs text-muted-foreground">Tanggal Selesai</dt><dd className="mt-1 text-sm font-medium">{formatDate(pengajuan.tanggal_selesai)}</dd></div>
+                                <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Keterangan Pemohon</dt><dd className="mt-1 whitespace-pre-wrap text-sm leading-6">{pengajuan.keterangan || 'Tidak ada keterangan tambahan.'}</dd></div>
+                            </dl>
+                        </section>
+
+                        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6">
+                            <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-2"><FileCheck2 className="size-5 text-primary" /><h2 className="font-semibold">Dokumen</h2></div>
+                                <span className="text-xs text-muted-foreground">{documents.length} file</span>
+                            </div>
+                            <div className="mt-4 space-y-3">
+                                {attachments.length > 0 ? attachments.map((document) => (
+                                    <div key={document.id} className="flex flex-col gap-3 rounded-xl border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="flex min-w-0 items-center gap-3">
+                                            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><FileText className="size-5" /></div>
+                                            <div className="min-w-0"><p className="truncate text-sm font-semibold">{document.nama_file}</p><p className="text-xs text-muted-foreground">Lampiran · {formatSize(document.ukuran_file)} · {formatDate(document.created_at)}</p></div>
+                                        </div>
+                                        <a href={`/pengajuan/${pengajuan.id}/dokumen/${document.id}`} className="inline-flex shrink-0 items-center justify-center rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"><Download className="mr-2 size-3.5" /> Unduh File</a>
+                                    </div>
+                                )) : <p className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">Belum ada lampiran yang tersimpan.</p>}
+                                {resultDocuments.length > 0 && <div className="pt-3"><p className="mb-3 text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Dokumen Hasil</p>{resultDocuments.map((document) => (
+                                    <div key={document.id} className="flex flex-col gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="flex min-w-0 items-center gap-3"><div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"><FileCheck2 className="size-5" /></div><div className="min-w-0"><p className="truncate text-sm font-semibold">{document.nama_file}</p><p className="text-xs text-muted-foreground">PDF hasil · {formatSize(document.ukuran_file)}</p></div></div>
+                                        <a href={`/pengajuan/${pengajuan.id}/dokumen/${document.id}`} className="inline-flex shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"><Download className="mr-2 size-3.5" /> Unduh Hasil</a>
+                                    </div>
+                                ))}</div>}
+                            </div>
+                            <p className="mt-4 flex items-start gap-2 text-xs text-muted-foreground"><LockKeyhole className="mt-0.5 size-3.5 shrink-0" /> File disimpan pada penyimpanan privat dan hanya dapat diakses oleh pengguna yang memiliki hak atas pengajuan ini.</p>
+                        </section>
+
+                        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6">
+                            <div className="flex items-center gap-2"><History className="size-5 text-primary" /><h2 className="font-semibold">Riwayat Aktivitas</h2></div>
+                            <ol className="mt-5 space-y-4">
+                                {(pengajuan.riwayat_status ?? []).length > 0 ? (pengajuan.riwayat_status ?? []).map((entry) => (
+                                    <li key={entry.id} className="relative flex gap-3">
+                                        <span className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><CheckCircle2 className="size-4" /></span>
+                                        <div className="min-w-0 flex-1 border-b border-border/70 pb-4 last:border-0">
+                                            <p className="text-sm font-semibold">{entry.status_baru?.nama ?? 'Status diperbarui'}</p>
+                                            <p className="mt-0.5 text-xs text-muted-foreground">{entry.pengubah?.name ?? 'Sistem'} · {formatDate(entry.created_at, true)}</p>
+                                            {entry.catatan && <p className="mt-2 whitespace-pre-wrap rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">{entry.catatan}</p>}
+                                        </div>
+                                    </li>
+                                )) : <li className="text-sm text-muted-foreground">Belum ada riwayat status yang tercatat.</li>}
+                            </ol>
+                        </section>
+
+                        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6">
+                            <div className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary" /><h2 className="font-semibold">Catatan Verifikasi</h2></div>
+                            <div className="mt-4 space-y-3">
+                                {(pengajuan.persetujuan ?? []).length > 0 ? pengajuan.persetujuan?.map((approval) => (
+                                    <article key={approval.id} className="rounded-xl border border-border p-4">
+                                        <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{approval.approver?.name ?? 'Petugas verifikasi'}</p><p className="text-xs text-muted-foreground">{formatDate(approval.tanggal_keputusan, true)}</p></div><span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${approval.keputusan === 'setuju' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700' : approval.keputusan === 'tolak' ? 'border-rose-500/30 bg-rose-500/10 text-rose-700' : 'border-orange-500/30 bg-orange-500/10 text-orange-700'}`}>{approval.keputusan === 'setuju' ? 'Disetujui' : approval.keputusan === 'tolak' ? 'Ditolak' : 'Perlu Revisi'}</span></div>
+                                        <p className="mt-2 text-xs text-muted-foreground">Tahap setelah keputusan: <span className="font-semibold text-foreground">{approval.status_pengajuan?.nama ?? 'Status belum tersedia'}</span></p>
+                                        {approval.catatan && <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{approval.catatan}</p>}
+                                    </article>
+                                )) : <p className="text-sm text-muted-foreground">Belum ada catatan verifikator.</p>}
+                            </div>
+                        </section>
+                    </div>
+
+                    <aside className="space-y-6">
+                        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+                            <div className="flex items-center gap-2"><GraduationCap className="size-5 text-primary" /><h2 className="font-semibold">Data Pemohon</h2></div>
+                            <div className="mt-4 flex items-center gap-3"><div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><UserRound className="size-5" /></div><div className="min-w-0"><p className="truncate text-sm font-semibold">{pengajuan.pemohon?.name ?? '—'}</p><p className="truncate text-xs text-muted-foreground">{pengajuan.pemohon?.email ?? '—'}</p></div></div>
+                            <dl className="mt-4 space-y-3 border-t border-border pt-4"><div><dt className="text-xs text-muted-foreground">NPM / Nomor Induk</dt><dd className="mt-1 font-mono text-sm font-semibold">{studentNpm}</dd></div><div><dt className="text-xs text-muted-foreground">Dosen PA</dt><dd className="mt-1 text-sm font-medium">{pengajuan.pemohon?.dosen_pa?.name ?? 'Belum ditetapkan'}</dd></div></dl>
+                        </section>
+
+                        {permissions.canProcess && (
+                            <section className="rounded-2xl border border-sky-500/25 bg-sky-500/5 p-5">
+                                <h2 className="font-semibold">Pemrosesan Administrasi</h2>
+                                <p className="mt-1 text-sm text-muted-foreground">Mulai proses administratif untuk pengajuan yang sudah disetujui Kaprodi.</p>
+                                <Button className="mt-4 w-full rounded-lg" onClick={() => router.post(`/pengajuan/${pengajuan.id}/proses`, {}, { preserveScroll: true })}><ArrowRight className="mr-2 size-4" /> Mulai Proses</Button>
+                            </section>
+                        )}
+
+                        {permissions.canComplete && (
+                            <section className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-5">
+                                <h2 className="font-semibold">Terbitkan Dokumen Hasil</h2>
+                                <p className="mt-1 text-sm text-muted-foreground">Unggah PDF final yang sudah diperiksa dan disahkan sesuai prosedur universitas.</p>
+                                <form onSubmit={submitCompletion} className="mt-4 space-y-3">
+                                    <label htmlFor="dokumen_hasil" className="block text-xs font-semibold">File hasil (PDF, maksimal 10 MB)</label>
+                                    <input id="dokumen_hasil" type="file" accept="application/pdf,.pdf" required onChange={(event) => completeForm.setData('dokumen_hasil', event.target.files?.[0] ?? null)} className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3 file:py-2 file:font-semibold file:text-white" />
+                                    {completeForm.errors.dokumen_hasil && <p className="text-xs text-destructive">{completeForm.errors.dokumen_hasil}</p>}
+                                    <label htmlFor="catatan_hasil" className="block text-xs font-semibold">Catatan (opsional)</label>
+                                    <textarea id="catatan_hasil" rows={3} value={completeForm.data.catatan} onChange={(event) => completeForm.setData('catatan', event.target.value)} className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" placeholder="Catatan penerbitan dokumen..." />
+                                    <Button type="submit" disabled={completeForm.processing} className="w-full rounded-lg bg-emerald-700 hover:bg-emerald-800">{completeForm.processing ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <FileCheck2 className="mr-2 size-4" />}Selesaikan Pengajuan</Button>
+                                </form>
+                            </section>
+                        )}
+
+                        {permissions.canResubmit && (
+                            <section className="rounded-2xl border border-orange-500/30 bg-orange-500/5 p-5">
+                                <h2 className="font-semibold">Perbaiki Pengajuan</h2>
+                                <p className="mt-1 text-sm text-muted-foreground">Perbarui keterangan atau unggah dokumen yang sudah diperbaiki, lalu kirim kembali.</p>
+                                <form onSubmit={submitResubmission} className="mt-4 space-y-3">
+                                    <label className="block text-xs font-semibold" htmlFor="keterangan_revisi">Keterangan terbaru</label>
+                                    <textarea id="keterangan_revisi" rows={3} value={resubmitForm.data.keterangan} onChange={(event) => resubmitForm.setData('keterangan', event.target.value)} maxLength={3000} className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
+                                    <label className="block text-xs font-semibold" htmlFor="dokumen_revisi">Lampiran tambahan (opsional)</label>
+                                    <input id="dokumen_revisi" type="file" multiple accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => resubmitForm.setData('dokumen', Array.from(event.target.files ?? []))} className="block w-full text-xs" />
+                                    {resubmitForm.errors.dokumen && <p className="text-xs text-destructive">{resubmitForm.errors.dokumen}</p>}
+                                    <Button type="submit" disabled={resubmitForm.processing} className="w-full rounded-lg">{resubmitForm.processing ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <ArrowRight className="mr-2 size-4" />}Kirim Ulang</Button>
+                                </form>
+                            </section>
+                        )}
+
+                        <div className="rounded-2xl border border-border bg-muted/40 p-4">
+                            <div className="flex items-center gap-2 text-sm font-semibold"><LockKeyhole className="size-4" /> Akses Terbatas</div>
+                            <p className="mt-1 text-xs leading-5 text-muted-foreground">Data dan dokumen hanya ditampilkan kepada pemohon, Dosen PA terkait, Kaprodi, dan petugas berwenang.</p>
+                        </div>
+                    </aside>
+                </div>
+            </main>
         </>
     );
 }
 
-Show.layout = {
-    breadcrumbs,
-};
+Show.layout = { breadcrumbs };

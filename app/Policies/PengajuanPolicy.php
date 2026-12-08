@@ -4,103 +4,126 @@ namespace App\Policies;
 
 use App\Models\Pengajuan;
 use App\Models\User;
+use App\Support\PengajuanWorkflow;
 
 class PengajuanPolicy
 {
-    /**
-     * Lihat daftar pengajuan (index)
-     */
     public function viewAny(User $user): bool
     {
-        return in_array($user->role, [
-            'mahasiswa',
-            'dosen_pa',
-            'kaprodi',
-            'admin',
-        ]);
+        return in_array($user->role, ['mahasiswa', 'dosen_pa', 'kaprodi', 'staf_akademik', 'admin'], true);
     }
 
-    /**
-     * Lihat detail pengajuan
-     */
     public function view(User $user, Pengajuan $pengajuan): bool
     {
-        // Mahasiswa: cuma boleh lihat pengajuan miliknya sendiri
-        if ($user->role === 'mahasiswa') {
-            return $pengajuan->user_id === $user->id;
-        }
-
-        // Dosen PA: cuma boleh lihat pengajuan mahasiswa bimbingannya
-        if ($user->role === 'dosen_pa') {
-            return $pengajuan->pemohon
-                && $pengajuan->pemohon->dosen_pa_id === $user->id;
-        }
-
-        // Kaprodi & admin: boleh lihat semua
-        return in_array($user->role, ['kaprodi', 'admin']);
+        return match ($user->role) {
+            'mahasiswa' => (int) $pengajuan->user_id === (int) $user->id,
+            'dosen_pa' => $this->belongsToDosenPaScope($user, $pengajuan),
+            'kaprodi' => $this->belongsToProgramStudi($user, $pengajuan),
+            'staf_akademik', 'admin' => true,
+            default => false,
+        };
     }
 
-    /**
-     * Buat pengajuan baru
-     */
     public function create(User $user): bool
     {
         return $user->role === 'mahasiswa';
     }
 
-    /**
-     * Update pengajuan
-     */
+    public function review(User $user, Pengajuan $pengajuan): bool
+    {
+        $pengajuan->loadMissing(['status', 'pemohon']);
+
+        if ($user->role === 'dosen_pa') {
+            return $this->belongsToDosenPaScope($user, $pengajuan)
+                && PengajuanWorkflow::is($pengajuan->status, 'diajukan');
+        }
+
+        return $user->role === 'kaprodi'
+            && $this->belongsToProgramStudi($user, $pengajuan)
+            && PengajuanWorkflow::is($pengajuan->status, 'diverifikasi_pa');
+    }
+
+    public function process(User $user, Pengajuan $pengajuan): bool
+    {
+        $pengajuan->loadMissing('status');
+
+        return in_array($user->role, ['staf_akademik', 'admin'], true)
+            && PengajuanWorkflow::is($pengajuan->status, 'disetujui_kaprodi');
+    }
+
+    public function complete(User $user, Pengajuan $pengajuan): bool
+    {
+        $pengajuan->loadMissing('status');
+
+        return in_array($user->role, ['staf_akademik', 'admin'], true)
+            && PengajuanWorkflow::is($pengajuan->status, 'diproses_staff');
+    }
+
+    public function resubmit(User $user, Pengajuan $pengajuan): bool
+    {
+        $pengajuan->loadMissing('status');
+
+        return $user->role === 'mahasiswa'
+            && (int) $pengajuan->user_id === (int) $user->id
+            && PengajuanWorkflow::is($pengajuan->status, 'revisi');
+    }
+
     public function update(User $user, Pengajuan $pengajuan): bool
     {
-        // Mahasiswa: boleh edit pengajuannya sendiri
-        // HANYA kalau masih status awal (belum diproses)
-        if ($user->role === 'mahasiswa') {
-            return $pengajuan->user_id === $user->id
-                && $pengajuan->status_pengajuan_id === 1;
-        }
-
-        // Kaprodi: boleh update semua
-        return $user->role === 'kaprodi';
+        return $this->resubmit($user, $pengajuan);
     }
 
-    /**
-     * Hapus pengajuan
-     */
     public function delete(User $user, Pengajuan $pengajuan): bool
     {
-        // Cuma kaprodi yang boleh hapus
-        return $user->role === 'kaprodi';
+        $pengajuan->loadMissing('status');
+
+        return $user->role === 'admin'
+            && PengajuanWorkflow::is($pengajuan->status, 'diajukan');
     }
 
-    /**
-     * Approve / setujui pengajuan (custom method)
-     */
     public function approve(User $user, Pengajuan $pengajuan): bool
     {
-        // Dosen PA: approve pengajuan mahasiswa bimbingannya
-        if ($user->role === 'dosen_pa') {
-            return $pengajuan->pemohon
-                && $pengajuan->pemohon->dosen_pa_id === $user->id;
-        }
-
-        // Kaprodi & admin: boleh approve semua
-        return in_array($user->role, ['kaprodi', 'admin']);
+        return $this->review($user, $pengajuan);
     }
 
-    /**
-     * Restore — belum dipakai
-     */
     public function restore(User $user, Pengajuan $pengajuan): bool
     {
         return false;
     }
 
-    /**
-     * Force delete — belum dipakai
-     */
     public function forceDelete(User $user, Pengajuan $pengajuan): bool
     {
         return false;
+    }
+
+    private function belongsToDosenPaScope(User $user, Pengajuan $pengajuan): bool
+    {
+        $pengajuan->loadMissing('pemohon');
+
+        $dosenProgramId = $user->program_studi_id;
+        $student = $pengajuan->pemohon;
+        $studentProgramId = $student?->program_studi_id;
+
+        // Fail closed: a Dosen PA must be mapped to the same study program as
+        // the student, as well as explicitly assigned through dosen_pa_id.
+        return $student !== null
+            && (int) $student->dosen_pa_id === (int) $user->id
+            && $dosenProgramId !== null
+            && $studentProgramId !== null
+            && (int) $dosenProgramId === (int) $studentProgramId;
+    }
+
+    private function belongsToProgramStudi(User $user, Pengajuan $pengajuan): bool
+    {
+        $pengajuan->loadMissing('pemohon');
+
+        $kaprodiProgramId = $user->program_studi_id;
+        $studentProgramId = $pengajuan->pemohon?->program_studi_id;
+
+        // Fail closed: unassigned Kaprodi accounts and unassigned students
+        // must not expose requests across study programs.
+        return $kaprodiProgramId !== null
+            && $studentProgramId !== null
+            && (int) $kaprodiProgramId === (int) $studentProgramId;
     }
 }

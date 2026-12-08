@@ -1,0 +1,25 @@
+PATCH PERBAIKAN LOGIKA PERSETUJUAN KAPRODI
+
+1. Backup database PostgreSQL terlebih dahulu.
+2. Ekstrak seluruh isi ZIP ini ke folder utama proyek Laravel (folder yang memiliki file artisan). Izinkan file dengan nama sama diganti.
+3. Jalankan:
+
+   php artisan migrate --force
+   php artisan optimize:clear
+
+4. Restart server Laravel dan Vite. Jalankan di dua terminal terpisah:
+
+   php artisan serve
+   npm run dev
+
+   Jika proses sudah berjalan, hentikan dahulu dengan Ctrl+C lalu mulai ulang.
+
+5. Refresh browser dengan Ctrl + F5.
+
+PENTING:
+- Jangan jalankan migrate:fresh atau migrate:refresh.
+- Jangan menghapus database atau tabel.
+- Migration baru menormalkan status lama dan memperbaiki pengajuan yang keputusan verifikasi terakhirnya "setuju" tetapi salah tersimpan sebagai "Ditolak" akibat benturan urutan status.
+- ZIP ini tidak mengganti .env dan tidak menyertakan vendor/node_modules.
+
+Detail dan query verifikasi ada di FIX-LOGIKA-PERSETUJUAN-KAPRODI.md.

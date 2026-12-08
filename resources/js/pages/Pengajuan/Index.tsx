@@ -1,25 +1,23 @@
 import { Head, Link, router } from '@inertiajs/react';
 import {
     ArrowRight,
-    CheckCircle2,
-    Clock,
     FilePlus,
     FileText,
-    Filter,
-    GraduationCap,
     RotateCcw,
     Search,
     Sparkles,
     X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { BreadcrumbItem, PengajuanItem } from '@/types';
+import type { BreadcrumbItem, PengajuanItem, PengajuanPagination } from '@/types';
 
 interface Props {
-    pengajuans?: PengajuanItem[];
+    pengajuans?: PengajuanItem[] | PengajuanPagination;
     role?: string;
+    filters?: { search?: string; status?: FilterStatus };
+    programScopeConfigured?: boolean;
 }
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -31,70 +29,51 @@ const breadcrumbs: BreadcrumbItem[] = [
 
 type FilterStatus = 'all' | 'menunggu' | 'selesai' | 'ditolak';
 
-export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
-    const [searchTerm, setSearchTerm] = useState('');
-    const [activeFilter, setActiveFilter] = useState<FilterStatus>('all');
+export default function Index({ pengajuans = [], role = 'mahasiswa', filters = {}, programScopeConfigured = true }: Props) {
+    const records = Array.isArray(pengajuans) ? pengajuans : pengajuans.data;
+    const totalCount = Array.isArray(pengajuans) ? pengajuans.length : pengajuans.total;
+    const pageLinks = Array.isArray(pengajuans) ? [] : pengajuans.links;
+    const rangeStart = Array.isArray(pengajuans) ? (records.length ? 1 : 0) : pengajuans.from;
+    const rangeEnd = Array.isArray(pengajuans) ? records.length : pengajuans.to;
+    const [searchTerm, setSearchTerm] = useState(filters.search ?? '');
+    const [activeFilter, setActiveFilter] = useState<FilterStatus>(filters.status ?? 'all');
 
-    const filtered = useMemo(() => {
-        return pengajuans.filter((item) => {
-            const query = searchTerm.toLowerCase();
-            const studentNpm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '2415061079';
+    useEffect(() => {
+        const normalizedSearch = searchTerm.trim();
+        if (normalizedSearch === (filters.search ?? '') && activeFilter === (filters.status ?? 'all')) return;
 
-            const matchesSearch =
-                item.nomor_pengajuan?.toLowerCase().includes(query) ||
-                item.pemohon?.name?.toLowerCase().includes(query) ||
-                studentNpm.toLowerCase().includes(query) ||
-                item.jenis_layanan?.nama?.toLowerCase().includes(query) ||
-                item.status?.nama?.toLowerCase().includes(query);
+        const timeout = window.setTimeout(() => {
+            router.get('/pengajuan', {
+                search: normalizedSearch || undefined,
+                status: activeFilter === 'all' ? undefined : activeFilter,
+            }, { preserveState: true, preserveScroll: true, replace: true });
+        }, 350);
 
-            if (!matchesSearch) return false;
+        return () => window.clearTimeout(timeout);
+    }, [searchTerm, activeFilter, filters.search, filters.status]);
 
-            const status = item.status?.nama?.toLowerCase() || '';
-            if (activeFilter === 'menunggu') {
-                return status.includes('menunggu') || status.includes('proses') || status.includes('diajukan');
-            }
-            if (activeFilter === 'selesai') {
-                return status.includes('selesai') || status.includes('setuju');
-            }
-            if (activeFilter === 'ditolak') {
-                return status.includes('tolak') || status.includes('revisi');
-            }
-            return true;
-        });
-    }, [pengajuans, searchTerm, activeFilter]);
+    const filtered = useMemo(() => records, [records]);
 
-    const getStatusBadge = (statusName?: string) => {
-        const name = statusName?.toLowerCase() || '';
-        if (name.includes('selesai') || name.includes('setuju')) {
-            return (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 shadow-2xs">
-                    <span className="size-1.5 rounded-full bg-emerald-500" />
-                    {statusName ?? 'Selesai'}
-                </span>
-            );
-        }
-        if (name.includes('tolak')) {
-            return (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-3 py-1 text-xs font-semibold text-rose-600 dark:text-rose-400 shadow-2xs">
-                    <span className="size-1.5 rounded-full bg-rose-500" />
-                    {statusName ?? 'Ditolak'}
-                </span>
-            );
-        }
-        if (name.includes('revisi')) {
-            return (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/25 bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-600 dark:text-blue-400 shadow-2xs">
-                    <span className="size-1.5 rounded-full bg-blue-500" />
-                    {statusName ?? 'Perlu Revisi'}
-                </span>
-            );
-        }
+    const getStatusBadge = (statusName?: string, statusCode?: string) => {
+        const toneByCode: Record<string, string> = {
+            selesai: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+            ditolak: 'border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400',
+            revisi: 'border-orange-500/25 bg-orange-500/10 text-orange-700 dark:text-orange-300',
+            diverifikasi_pa: 'border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+            disetujui_kaprodi: 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+        };
+        const tone = toneByCode[statusCode ?? '']
+            ?? 'border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400';
+        const dotTone = statusCode === 'selesai' ? 'bg-emerald-500'
+            : statusCode === 'ditolak' ? 'bg-rose-500'
+            : statusCode === 'revisi' ? 'bg-orange-500'
+            : statusCode === 'diverifikasi_pa' ? 'bg-violet-500'
+            : statusCode === 'disetujui_kaprodi' ? 'bg-sky-500'
+            : 'bg-amber-500';
+
         return (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-600 dark:text-amber-400 shadow-2xs">
-                <span className="relative flex size-2">
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75"></span>
-                    <span className="relative inline-flex size-2 rounded-full bg-amber-500"></span>
-                </span>
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${tone}`}>
+                <span className={`size-1.5 rounded-full ${dotTone}`} />
                 {statusName ?? 'Menunggu Verifikasi'}
             </span>
         );
@@ -135,15 +114,22 @@ export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
                     </div>
                     {role === 'mahasiswa' && (
                         <div>
-                            <Button asChild size="lg" className="click-bounce rounded-2xl shadow-xs shadow-primary/25 bg-primary text-primary-foreground font-bold">
-                                <a href="/pengajuan/create">
-                                    <FilePlus className="mr-2 size-4" />
-                                    + Buat Pengajuan Baru
-                                </a>
-                            </Button>
+                            <a
+                                href="/pengajuan/create"
+                                className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-primary px-6 text-sm font-bold text-primary-foreground shadow-xs shadow-primary/25 transition-all hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.97]"
+                            >
+                                <FilePlus className="size-4" />
+                                + Buat Pengajuan Baru
+                            </a>
                         </div>
                     )}
                 </div>
+
+                {(role === 'kaprodi' || role === 'dosen_pa') && !programScopeConfigured && (
+                    <div role="alert" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200">
+                        Akun {role === 'kaprodi' ? 'Kaprodi' : 'Dosen PA'} belum dihubungkan dengan Program Studi. Daftar pengajuan dikunci sampai administrator menetapkan Program Studi dan memvalidasi penugasan akademik akun ini.
+                    </div>
+                )}
 
                 {/* Filter Tabs & Search Bar */}
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -158,7 +144,7 @@ export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
                                     : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
                             }`}
                         >
-                            Semua ({pengajuans.length})
+                            Semua
                         </button>
                         <button
                             type="button"
@@ -248,12 +234,15 @@ export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
                                         Reset Filter
                                     </Button>
                                 )}
-                                <Button asChild size="sm" className="click-bounce rounded-xl bg-primary text-primary-foreground shadow-xs">
-                                    <a href="/pengajuan/create">
-                                        <FilePlus className="mr-1.5 size-3.5" />
+                                {role === 'mahasiswa' && (
+                                    <a
+                                        href="/pengajuan/create"
+                                        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.97]"
+                                    >
+                                        <FilePlus className="size-3.5" />
                                         Buat Pengajuan Baru
                                     </a>
-                                </Button>
+                                )}
                             </div>
                         </div>
                     ) : (
@@ -280,7 +269,7 @@ export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
                                 </thead>
                                 <tbody className="divide-y divide-border/80">
                                     {filtered.map((item) => {
-                                        const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '2415061079';
+                                        const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '-';
                                         return (
                                             <tr
                                                 key={item.id}
@@ -308,7 +297,7 @@ export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
                                                     <span className="font-medium">{item.jenis_layanan?.nama ?? '-'}</span>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    {getStatusBadge(item.status?.nama)}
+                                                    {getStatusBadge(item.status?.nama, item.status?.kode)}
                                                 </td>
                                                 <td className="px-6 py-4 text-right whitespace-nowrap">
                                                     <Button
@@ -332,6 +321,43 @@ export default function Index({ pengajuans = [], role = 'mahasiswa' }: Props) {
                         </div>
                     )}
                 </div>
+
+                {pageLinks.length > 0 && (
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-muted-foreground">
+                            Menampilkan {rangeStart ?? 0}–{rangeEnd ?? 0} dari {totalCount} pengajuan
+                            {filtered.length !== records.length ? ` · ${filtered.length} cocok di halaman ini` : ''}
+                        </p>
+                        <nav aria-label="Navigasi halaman pengajuan" className="flex flex-wrap items-center gap-1.5">
+                            {pageLinks.map((page, index) => {
+                                const label = page.label
+                                    .replace('&laquo;', '‹')
+                                    .replace('&raquo;', '›')
+                                    .replace('Previous', 'Sebelumnya')
+                                    .replace('Next', 'Berikutnya');
+
+                                return page.url ? (
+                                    <Link
+                                        key={`${page.label}-${index}`}
+                                        href={page.url}
+                                        preserveScroll
+                                        className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                                            page.active
+                                                ? 'border-primary bg-primary text-primary-foreground'
+                                                : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                                        }`}
+                                    >
+                                        {label}
+                                    </Link>
+                                ) : (
+                                    <span key={`${page.label}-${index}`} className="rounded-xl border border-border/60 px-3 py-2 text-xs text-muted-foreground/50">
+                                        {label}
+                                    </span>
+                                );
+                            })}
+                        </nav>
+                    </div>
+                )}
             </div>
         </>
     );

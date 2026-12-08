@@ -24,7 +24,7 @@ export default function DeleteUser() {
             <Heading
                 variant="small"
                 title="Hapus Akun"
-                description="Hapus akun Anda beserta seluruh data dan akses secara permanen"
+                description="Hapus akun yang belum memiliki riwayat layanan akademik"
             />
             <div className="space-y-4 rounded-lg border border-red-100 bg-red-50 p-4 dark:border-red-200/10 dark:bg-red-700/10">
                 <div className="relative space-y-0.5 text-red-600 dark:text-red-100">
@@ -48,9 +48,7 @@ export default function DeleteUser() {
                             Apakah Anda yakin ingin menghapus akun?
                         </DialogTitle>
                         <DialogDescription>
-                            Setelah akun Anda dihapus, semua data dan riwayat akan
-                            dihapus secara permanen dari sistem. Silakan masukkan kata
-                            sandi Anda untuk mengonfirmasi penghapusan akun.
+                            Akun yang sudah memiliki pengajuan, keputusan verifikasi, atau mahasiswa bimbingan tidak dapat dihapus sendiri demi menjaga arsip akademik. Silakan masukkan kata sandi untuk mengonfirmasi jika akun belum memiliki keterkaitan data.
                         </DialogDescription>
 
                         <Form
@@ -81,6 +79,7 @@ export default function DeleteUser() {
                                         />
 
                                         <InputError message={errors.password} />
+                                        <InputError message={errors.account} />
                                     </div>
 
                                     <DialogFooter className="gap-2">

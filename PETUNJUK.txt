@@ -1,0 +1,45 @@
+PATCH: TOMBOL BUAT PENGAJUAN BARU
+
+PENYEBAB YANG DITEMUKAN
+Controller create() sebelumnya langsung mengalihkan pengguna kembali ke daftar
+pengajuan ketika data Dosen PA / Program Studi belum lengkap. Migrasi sebelumnya
+menambahkan users.program_studi_id sebagai nullable tanpa mengisi data akun lama.
+Akibatnya, klik tombol terlihat seperti tidak melakukan apa-apa.
+
+FILE YANG DIGANTI
+1. app/Http/Controllers/PengajuanController.php
+2. resources/views/pengajuan/create.blade.php
+3. resources/js/pages/Pengajuan/Index.tsx
+4. resources/js/pages/dashboard.tsx
+
+CARA MEMASANG
+1. Backup folder proyek dan database PostgreSQL.
+2. Ekstrak isi ZIP ke direktori utama Laravel (folder yang berisi artisan).
+3. Pilih Replace untuk file yang sama.
+4. Jalankan:
+   php artisan optimize:clear
+5. Restart Laravel dan Vite:
+   php artisan serve
+   npm run dev
+6. Login sebagai mahasiswa dan klik Buat Pengajuan Baru.
+
+PERUBAHAN PERILAKU
+- Tautan Buat Pengajuan Baru memakai anchor browser biasa.
+- GET /pengajuan/create selalu merender formulir untuk mahasiswa yang berwenang.
+- Jika data Dosen PA / Program Studi belum lengkap, formulir menampilkan peringatan.
+- Tombol Kirim Pengajuan dinonaktifkan sampai pemetaan akademik valid.
+- POST /pengajuan tetap memeriksa ulang pemetaan pada server. Pengamanan ini
+  tidak dihapus sehingga pengajuan tidak masuk ke antrean tanpa Dosen PA.
+- Jika POST ditolak karena pemetaan, pengguna diarahkan kembali ke formulir
+  dengan pesan yang terlihat, bukan diam-diam kembali ke daftar.
+
+PENTING: PATCH INI TIDAK MENAMBAHKAN ATAU MENGUBAH MIGRATION DATABASE.
+
+AGAR PENGAJUAN DAPAT DIKIRIM
+Administrator harus memastikan:
+- Ada baris Program Studi yang benar di tabel program_studi.
+- Akun mahasiswa memiliki dosen_pa_id yang menunjuk ke akun dosen_pa yang benar.
+- Akun mahasiswa dan akun Dosen PA memiliki program_studi_id yang sama.
+- Kedua akun tersebut memakai role yang benar.
+
+Jangan mengisi Program Studi secara tebakan. Gunakan data resmi universitas.

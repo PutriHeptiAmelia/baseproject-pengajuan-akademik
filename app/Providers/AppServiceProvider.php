@@ -2,9 +2,12 @@
 
 namespace App\Providers;
 
+use App\Models\Pengajuan;
+use App\Policies\PengajuanPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -31,6 +34,7 @@ class AppServiceProvider extends ServiceProvider
      */
     protected function configureDefaults(): void
     {
+        Gate::policy(Pengajuan::class, PengajuanPolicy::class);
         Date::use(CarbonImmutable::class);
 
         DB::prohibitDestructiveCommands(

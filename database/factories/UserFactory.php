@@ -61,6 +61,14 @@ class UserFactory extends Factory
         return $this->state(fn (array $attributes) => ['role' => 'kaprodi']);
     }
 
+    public function stafAkademik(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'role' => 'staf_akademik',
+            'nomor_induk' => null,
+        ]);
+    }
+
     public function admin(): static
     {
         return $this->state(fn (array $attributes) => [

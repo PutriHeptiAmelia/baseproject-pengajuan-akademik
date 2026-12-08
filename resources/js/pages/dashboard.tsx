@@ -35,7 +35,8 @@ interface ExtraData {
 }
 
 interface Props {
-    role: 'mahasiswa' | 'dosen_pa' | 'kaprodi' | 'admin' | string;
+    role: 'mahasiswa' | 'dosen_pa' | 'kaprodi' | 'staf_akademik' | 'admin' | string;
+    programScopeConfigured?: boolean;
     stats?: Record<string, number>;
     recentPengajuans?: PengajuanItem[];
     extra?: ExtraData;
@@ -53,6 +54,7 @@ export default function Dashboard({
     stats = {},
     recentPengajuans = [],
     extra = {},
+    programScopeConfigured = true,
 }: Props) {
     const { auth } = usePage().props;
 
@@ -68,6 +70,11 @@ export default function Dashboard({
 
             return (
                 <div className="space-y-6">
+                    {!programScopeConfigured && (
+                        <div role="alert" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200">
+                            Akun Dosen PA belum dihubungkan dengan Program Studi. Hubungi administrator untuk menetapkan Program Studi dan memetakan mahasiswa bimbingan sebelum melihat atau memverifikasi pengajuan.
+                        </div>
+                    )}
                     {/* Welcome Banner Dosen PA */}
                     <div className="relative overflow-hidden rounded-3xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/15 via-emerald-500/5 to-transparent p-6 shadow-xs sm:p-8">
                         <div className="pointer-events-none absolute -right-10 -top-10 h-52 w-52 rounded-full bg-emerald-500/10 blur-3xl animate-pulse-glow" />
@@ -240,8 +247,8 @@ export default function Dashboard({
                                     </thead>
                                     <tbody className="divide-y divide-border/80">
                                         {recentPengajuans.map((item) => {
-                                            const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '2415061079';
-                                            const isPending = item.status_pengajuan_id === 1;
+                                            const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '-';
+                                            const isPending = item.status?.kode === 'diajukan';
 
                                             return (
                                                 <tr
@@ -311,6 +318,11 @@ export default function Dashboard({
 
             return (
                 <div className="space-y-6">
+                    {!programScopeConfigured && (
+                        <div role="alert" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200">
+                            Akun Kaprodi belum dihubungkan dengan Program Studi. Hubungi administrator untuk menetapkan Program Studi sebelum melihat dan memutuskan pengajuan.
+                        </div>
+                    )}
                     {/* Welcome Banner Kaprodi */}
                     <div className="relative overflow-hidden rounded-3xl border border-purple-500/20 bg-gradient-to-r from-purple-500/15 via-purple-500/5 to-transparent p-6 shadow-xs sm:p-8">
                         <div className="pointer-events-none absolute -right-10 -top-10 h-52 w-52 rounded-full bg-purple-500/10 blur-3xl animate-pulse-glow" />
@@ -480,8 +492,8 @@ export default function Dashboard({
                                     </thead>
                                     <tbody className="divide-y divide-border/80">
                                         {recentPengajuans.map((item) => {
-                                            const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '2415061079';
-                                            const isKaprodiQueue = item.status_pengajuan_id === 3;
+                                            const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '-';
+                                            const isKaprodiQueue = item.status?.kode === 'diverifikasi_pa';
 
                                             return (
                                                 <tr
@@ -543,7 +555,7 @@ export default function Dashboard({
         // ==========================================
         // 3. DASHBOARD STAFF ADMINISTRASI AKADEMIK
         // ==========================================
-        if (role === 'admin') {
+        if (role === 'admin' || role === 'staf_akademik') {
             const antrean = stats.antrean ?? 0;
             const sedangProses = stats.sedangProses ?? 0;
             const selesai = stats.selesai ?? 0;
@@ -720,8 +732,8 @@ export default function Dashboard({
                                     </thead>
                                     <tbody className="divide-y divide-border/80">
                                         {recentPengajuans.map((item) => {
-                                            const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '2415061079';
-                                            const isReadyToPrint = item.status_pengajuan_id === 4;
+                                            const npm = item.pemohon?.nomor_induk ?? item.pemohon?.nim ?? '-';
+                                            const isReadyToPrint = item.status?.kode === 'disetujui_kaprodi';
 
                                             return (
                                                 <tr
@@ -816,12 +828,13 @@ export default function Dashboard({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3">
-                            <Button asChild size="lg" className="click-bounce rounded-2xl shadow-xs shadow-primary/25 bg-primary text-primary-foreground font-bold">
-                                <a href="/pengajuan/create">
-                                    <FilePlus className="mr-2 size-4" />
-                                    + Buat Pengajuan Baru
-                                </a>
-                            </Button>
+                            <a
+                                href="/pengajuan/create"
+                                className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-primary px-6 text-sm font-bold text-primary-foreground shadow-xs shadow-primary/25 transition-all hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.97]"
+                            >
+                                <FilePlus className="size-4" />
+                                + Buat Pengajuan Baru
+                            </a>
                             <Button variant="outline" size="lg" asChild className="click-bounce rounded-2xl">
                                 <Link href="/pengajuan">
                                     <FileText className="mr-2 size-4" />
@@ -967,12 +980,13 @@ export default function Dashboard({
                                 Anda belum memiliki permohonan yang diajukan. Mulai buat permohonan layanan akademik pertama Anda!
                             </p>
                             <div className="mt-6">
-                                <Button asChild size="sm" className="click-bounce rounded-xl bg-primary text-primary-foreground">
-                                    <a href="/pengajuan/create">
-                                        <FilePlus className="mr-2 size-4" />
-                                        Mulai Pengajuan
-                                    </a>
-                                </Button>
+                                <a
+                                    href="/pengajuan/create"
+                                    className="inline-flex h-8 items-center justify-center gap-2 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.97]"
+                                >
+                                    <FilePlus className="size-4" />
+                                    Mulai Pengajuan
+                                </a>
                             </div>
                         </div>
                     ) : (
